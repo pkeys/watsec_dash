@@ -122,11 +122,22 @@ INDICATORS = [
     {"code": "SP.RUR.TOTL.ZS", "stage": "systemic", "dir": +1,
      "label": "Rural population", "unit": "% of total",
      "rationale": "Rural, often rainfed-dependent populations are more directly exposed to agricultural water shortfalls."},
-
-    # 2. Water disturbance (standing baseline; the LIVE layer comes from GDACS)
-    {"code": "ER.H2O.FWST.ZS", "stage": "disturbance", "dir": +1,
+    {"code": "NY.GDP.PCAP.CD", "stage": "systemic", "dir": -1,
+     "label": "GDP per capita", "unit": "current US$",
+     "rationale": "§3.1 names poorer countries with larger, younger populations as an ANTECEDENT SYSTEMIC condition raising the likelihood of instability (Acemoglu et al. 2020; Flückiger & Ludwig 2017; Ide, Brzoska et al. 2020; Oka et al. 2017). Thin fiscal buffers also weaken capacity to absorb secondary impacts, but the paper's primary framing is structural, so it is scored here rather than as an impact."},
+    {"code": "IT.NET.USER.ZS", "stage": "systemic", "dir": +1,
+     "label": "Individuals using the Internet", "unit": "% of population",
+     "rationale": "§3.1 places densely networked societies — better able to mobilise and sustain collective action — in antecedent systemic conditions (Almeida 2018; Leenders 2012). Mobilisation CAPACITY is structural; the grievance that mobilisation expresses is the separate social condition."},
+    {"code": "ER.H2O.FWST.ZS", "stage": "systemic", "dir": +1,
      "label": "Level of water stress (freshwater withdrawal vs. available)", "unit": "%",
-     "rationale": "Baseline hydrologic stress amplifies the impact of any acute drought/flood disturbance."},
+     "rationale": "Structural water dependence, not a disturbance. §3.2 defines water disturbances as EVENTS and regime shifts; a withdrawal-to-availability ratio is a standing property of a water economy, and Table 1's systemic column covers exactly this kind of reliance. High baseline stress means any acute drought or flood lands on an already-strained system."},
+
+    # 2. Water disturbance — intentionally EMPTY of structural indicators.
+    # §3.2 defines a water disturbance as an EVENT or regime shift (flood, drought,
+    # storm, shifting rainfall variability), not a standing property of a water
+    # economy. The live GDACS layer is therefore the whole of this category, which
+    # is what Figure 1 shows entering the framework from the left. Baseline water
+    # stress moved to stage 1 as structural water dependence.
 
     # 3. Direct impacts
     {"code": "SL.AGR.EMPL.ZS", "stage": "direct", "dir": +1,
@@ -137,20 +148,24 @@ INDICATORS = [
     {"code": "SN.ITK.DEFC.ZS", "stage": "secondary", "dir": +1,
      "label": "Prevalence of undernourishment", "unit": "% of population",
      "rationale": "Pre-existing food insecurity means secondary impacts (food scarcity, health) bite harder and faster."},
-    {"code": "NY.GDP.PCAP.CD", "stage": "secondary", "dir": -1,
-     "label": "GDP per capita", "unit": "current US$",
-     "rationale": "Lower income = thinner buffers and weaker capacity to absorb economic secondary impacts and render disaster aid."},
     {"code": "SH.H2O.SMDW.ZS", "stage": "secondary", "dir": -1,
      "label": "Safely managed drinking water access", "unit": "% of population",
      "rationale": "Low safe-water access widens health/sense-of-place secondary impacts of any disturbance."},
+    {"code": "FAO.FOOD.INFL", "source": "foodprice", "stage": "secondary", "dir": +1,
+     "norm": "log_floor0",
+     "label": "Food price inflation (FAOSTAT, latest month)", "unit": "% year-on-year",
+     "rationale": "Rising food prices are the clearest economic/health transmission from water disturbance to grievance. The framework places food scarcity in secondary impacts (Table 1), and its own Syrian application records wheat, rice and livestock feed prices more than doubling under secondary impacts (§4.4; Feitelson & Tubi 2017). Two caveats, stated rather than hidden: like every stage-3/4 indicator here this is a STANDING measure, not an impact observed after a specific disturbance; and a price shock is both consequence and antecedent, the feedback the paper warns of when applying a linear framework to food shocks (p. 9)."},
 
     # 5. Antecedent social conditions
+    {"code": "VDEM.SOCGR.POW", "source": "exclusion", "stage": "social", "dir": -1,
+     "label": "Equality of political power across social groups (V-Dem)", "unit": "index",
+     "rationale": "HORIZONTAL inequality — political power distributed between social groups — is the framework's most strongly evidenced grievance driver (von Uexkull et al. 2016; Cederman et al. 2011; §3.5, 'the inequalities between groups in a society'). Higher score = more equal, so it is inverted to stress."},
     {"code": "SI.POV.GINI", "stage": "social", "dir": +1,
-     "label": "Gini index (income inequality)", "unit": "0–100",
-     "rationale": "Horizontal inequality is the framework's most strongly evidenced grievance driver (von Uexkull et al. 2016; Cederman et al. 2011)."},
-    {"code": "IT.NET.USER.ZS", "stage": "social", "dir": +1,
-     "label": "Individuals using the Internet", "unit": "% of population",
-     "rationale": "Densely networked societies can more readily mobilize and sustain collective action (Almeida 2018; Leenders 2012)."},
+     "label": "Gini index (vertical income inequality)", "unit": "0–100",
+     "rationale": "Interpersonal (VERTICAL) income inequality. Retained as the best open global series, but note it is NOT the horizontal, between-group inequality the framework's grievance literature evidences — that construct is covered by the V-Dem social-group power measure above. Kept as a complementary read on distributional strain."},
+    {"code": "FP.CPI.TOTL.ZG", "stage": "social", "dir": +1, "norm": "log_floor0",
+     "label": "Inflation, consumer prices", "unit": "annual %",
+     "rationale": "Broad social-financial stress: the macroeconomic pressure behind what §3.5 calls unmet expectations of government response. Distinct from food price inflation above, which is the water-linked transmission into secondary impacts; this is the ambient financial strain that conditions grievance. Deflation is floored at zero stress rather than read as protective — a negative rate usually signals demand collapse, not stability."},
 ]
 
 # Declared data gaps — categories the framework needs but for which no open,
@@ -161,7 +176,38 @@ DATA_GAPS = [
      "what": "Non-violent actors who mobilise grievance/opportunity",
      "note": "Armed actors are now populated from UCDP (named sides of recorded violence) and current reporting. But the framework's NON-VIOLENT mobilisers — activists, dissidents, community/religious leaders and conflict entrepreneurs — leave no lethal-event trace and remain an expert-populated category.",
      "plug_in": "ACLED actor/event coding (acleddata.com); analyst input. No global quantitative proxy is asserted for the non-violent actors."},
+    {"stage": "secondary",
+     "what": "Displacement and migration",
+     "note": "§3.4 places migration inside secondary impacts deliberately — as an adaptation response to those impacts rather than instability per se — and the framework's Syrian application leans on it heavily (§4.4). Nothing here measures it.",
+     "plug_in": "IDMC (Internal Displacement Monitoring Centre) country-level displacement stocks and flows, disaggregated by conflict and disaster cause."},
+    {"stage": "secondary",
+     "what": "Sense of place",
+     "note": "The third secondary-impact type in §3.4 — disrupted sense of place through death, destroyed cultural sites or geomorphic change. No open, global, quantitative proxy exists; we decline to invent one.",
+     "plug_in": "No global dataset known. Qualitative/analyst assessment, or place-specific cultural-heritage damage reporting."},
+    {"stage": "systemic",
+     "what": "Transboundary water cooperation",
+     "note": "§3.1 is explicit that countries sharing water withstand disturbances better where institutionalised cooperation exists — basin treaties, river-basin organisations — and tend toward instability without it (De Stefano et al. 2017; Schmeier 2024; Wolf 2007). This is arguably the most framework-specific antecedent condition and nothing here measures it.",
+     "plug_in": "SDG indicator 6.5.2 (proportion of transboundary basin area with an operational arrangement for water cooperation), or Oregon State's Transboundary Freshwater Dispute Database."},
 ]
+
+# How this tool reads the framework's middle categories. Stated here rather than
+# left implicit, because it is the single largest interpretive move made.
+#
+# Direct and secondary impacts are defined in the paper RELATIVE TO a particular
+# water disturbance: a secondary impact is an impact OF that disturbance. This
+# tool computes standing susceptibility with no disturbance specified, so it
+# necessarily reads stages 3 and 4 as "how severe those impacts WOULD BE if a
+# disturbance landed here" — exposure and vulnerability, not observed impact.
+# Every indicator in those stages should be understood that way.
+FRAMEWORK_NOTE = (
+    "Stages 3 and 4 (direct and secondary impacts) are defined in Beames et al. "
+    "relative to a specific water disturbance. This tool has no specific "
+    "disturbance in view, so it reads those categories as susceptibility to such "
+    "impacts — exposure and vulnerability — rather than as impacts observed after "
+    "an event. Stage 2 holds no structural indicator by design: §3.2 defines a "
+    "water disturbance as an event or regime shift, so the live GDACS layer is "
+    "the whole of that category."
+)
 
 SOURCES = [
     {"id": "worldbank", "name": "World Bank Open Data API",
@@ -186,6 +232,16 @@ SOURCES = [
      "api": "https://ourworldindata.org/grapher/political-regime.csv",
      "license": "CC BY (V-Dem; OWID)", "auth": "none (open)",
      "role": "Regime type (closed autocracy → liberal democracy). Mapped to instability stress as an inverted-U: hybrid regimes most unstable."},
+    {"id": "exclusion", "name": "V-Dem — equality of political power across social groups (via Our World in Data)",
+     "url": "https://ourworldindata.org/grapher/equality-of-political-power-across-social-groups-score",
+     "api": "https://ourworldindata.org/grapher/equality-of-political-power-across-social-groups-score.csv",
+     "license": "CC BY (V-Dem; OWID)", "auth": "none (open)",
+     "role": "HORIZONTAL inequality — political power distributed between social groups — the construct the framework's grievance literature evidences (§3.5). Inverted to stress. Complements, and is distinct from, the Gini index's vertical measure."},
+    {"id": "foodprice", "name": "FAOSTAT — Consumer Price Indices (food price inflation)",
+     "url": "https://www.fao.org/faostat/en/#data/CP",
+     "api": "https://bulks-faostat.fao.org/production/ConsumerPriceIndices_E_All_Data_(Normalized).zip",
+     "license": "CC BY 4.0 (FAO)", "auth": "none (open bulk download)",
+     "role": "Year-on-year food price inflation, latest monthly observation per country. The economic/health transmission from water disturbance into secondary impacts (framework Table 1; §4.4 files doubling Syrian food prices under secondary impacts). Joined to ISO3 via a static UN M49 table in seed_cache/, not by country name."},
     {"id": "elections", "name": "Wikidata SPARQL + Wikipedia (national election calendar)",
      "url": "https://en.wikipedia.org/wiki/List_of_elections_in_2026",
      "api": "Wikidata SPARQL (primary) → Wikipedia 'List of elections in <year>' (fallback)",
@@ -737,6 +793,152 @@ def get_regime(countries):
 
 
 # ---------------------------------------------------------------------------
+# Horizontal inequality — V-Dem, equality of political power across social
+# groups, via Our World in Data. This is the construct the framework's grievance
+# literature actually evidences (§3.5: "the inequalities between groups in a
+# society"); the Gini index retained alongside it measures vertical inequality
+# and is labelled as such.
+# ---------------------------------------------------------------------------
+
+EXCLUSION_URL = ("https://ourworldindata.org/grapher/"
+                 "equality-of-political-power-across-social-groups-score.csv"
+                 "?csvType=full&useColumnShortNames=true")
+EXCLUSION_SOURCE = ("V-Dem: equality of political power across social groups "
+                    "(via Our World in Data)")
+EXCLUSION_COL = "socgr_pow_vdem__estimate_best"
+
+
+def get_exclusion(countries):
+    """ISO3 -> {value, year}. Higher = power more equally distributed between
+    social groups; the indicator inverts it to stress (dir -1)."""
+    data, meta = fetch_text(EXCLUSION_URL, "owid_social_group_power", TTL_CONFLICT)
+    out = {}
+    if not meta.get("ok") or not data:
+        return out, meta
+    import csv as _csv
+    latest = {}
+    for r in _csv.DictReader(data.splitlines()):
+        iso = (r.get("code") or "").strip()
+        if len(iso) != 3 or iso not in countries:
+            continue
+        try:
+            y = int(r.get("year", 0) or 0)
+            v = float(r.get(EXCLUSION_COL, ""))
+        except (ValueError, TypeError):
+            continue
+        if iso not in latest or y > latest[iso][0]:
+            latest[iso] = (y, v)
+    for iso, (y, v) in latest.items():
+        out[iso] = {"value": v, "year": y}
+    meta = {**meta, "source": EXCLUSION_SOURCE, "url": EXCLUSION_URL, "ok": True,
+            "countries": len(out)}
+    return out, meta
+
+
+# ---------------------------------------------------------------------------
+# Food price inflation — FAOSTAT Consumer Price Indices (open bulk, no key)
+# The framework places food scarcity in secondary impacts (Table 1), and its own
+# Syrian application files doubling food prices there (§4.4). FAOSTAT keys rows
+# by UN M49 numeric code, so we join via a static M49->ISO3 table shipped in
+# seed_cache/ rather than by country name.
+# ---------------------------------------------------------------------------
+
+FOODPRICE_URL = ("https://bulks-faostat.fao.org/production/"
+                 "ConsumerPriceIndices_E_All_Data_(Normalized).zip")
+FOODPRICE_SOURCE = "FAOSTAT — Consumer Price Indices (food price inflation)"
+FOODPRICE_ITEM = "Food price inflation"
+FOODPRICE_JSON = os.path.join(CACHE, "fao_food_prices.json")
+TTL_FOODPRICE = 14 * 24 * 3600      # FAOSTAT publishes monthly; refresh fortnightly
+_MONTHS = {m: i for i, m in enumerate(
+    ["January", "February", "March", "April", "May", "June", "July",
+     "August", "September", "October", "November", "December"], start=1)}
+
+
+def _load_m49_map():
+    """Static UN M49 -> ISO3 table (seed_cache/, committed). Never fetched."""
+    for base in (SEED_CACHE, CACHE):
+        path = os.path.join(base, "m49_iso3.json")
+        if os.path.exists(path):
+            try:
+                with open(path) as f:
+                    return json.load(f).get("map", {})
+            except (ValueError, OSError):
+                continue
+    return {}
+
+
+def get_food_prices(countries):
+    """ISO3 -> {value, year, month} latest monthly food price inflation (%)."""
+    # Serve the distilled summary if it is fresh; the 41 MB raw CSV is not kept.
+    if os.path.exists(FOODPRICE_JSON):
+        age = time.time() - os.path.getmtime(FOODPRICE_JSON)
+        if age < TTL_FOODPRICE:
+            try:
+                with open(FOODPRICE_JSON) as f:
+                    blob = json.load(f)
+                return blob.get("data", {}), {**blob.get("_meta", {}),
+                                              "from_cache": True}
+            except (ValueError, OSError):
+                pass
+
+    m49 = _load_m49_map()
+    if not m49:
+        return {}, {"source": FOODPRICE_SOURCE, "ok": False,
+                    "error": "m49_iso3.json missing from seed_cache/"}
+
+    import csv as _csv
+    import io
+    import zipfile
+    try:
+        req = urllib.request.Request(FOODPRICE_URL, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=180) as r:
+            payload = r.read()
+        with zipfile.ZipFile(io.BytesIO(payload)) as z:
+            name = [n for n in z.namelist()
+                    if n.lower().endswith(".csv") and "normalized" in n.lower()][0]
+            raw = z.read(name).decode("utf-8", errors="replace")
+    except Exception as e:  # noqa — food prices must never break the dashboard
+        return {}, {"source": FOODPRICE_SOURCE, "url": FOODPRICE_URL,
+                    "ok": False, "error": str(e)[:120]}
+
+    latest = {}
+    for row in _csv.DictReader(io.StringIO(raw)):
+        if row.get("Item") != FOODPRICE_ITEM:
+            continue
+        mon = _MONTHS.get(row.get("Months", ""))
+        if mon is None:            # skip annual aggregates, keep monthly only
+            continue
+        key = (row.get("Area Code (M49)") or "").strip().lstrip("'")
+        if not key.isdigit():
+            continue
+        iso = m49.get(str(int(key)))
+        if not iso or iso not in countries:
+            continue
+        try:
+            yr = int(row["Year"])
+            val = float(row["Value"])
+        except (ValueError, TypeError, KeyError):
+            continue
+        cur = latest.get(iso)
+        if cur is None or (yr, mon) > (cur[0], cur[1]):
+            latest[iso] = (yr, mon, val)
+
+    out = {iso: {"value": v, "year": y, "month": m}
+           for iso, (y, m, v) in latest.items()}
+    newest = max(((y, m) for y, m, _ in latest.values()), default=(0, 0))
+    meta = {"source": FOODPRICE_SOURCE, "url": FOODPRICE_URL, "ok": bool(out),
+            "countries": len(out),
+            "latest_month": f"{newest[0]}-{newest[1]:02d}" if newest[0] else None,
+            "item": FOODPRICE_ITEM, "from_cache": False}
+    try:
+        with open(FOODPRICE_JSON, "w") as f:
+            json.dump({"data": out, "_meta": meta}, f)
+    except OSError:
+        pass
+    return out, meta
+
+
+# ---------------------------------------------------------------------------
 # Elections — Wikidata structured calendar (open SPARQL, no key)
 # Treated as a TEMPORAL FLASHPOINT flag, not a structural indicator: an election
 # inside the anticipation window raises the live alert (the framework treats
@@ -931,11 +1133,26 @@ def regime_normalise(values):
     return norm
 
 
+def log_floor0_normalise(values, direction):
+    """Heavy-tailed rate data that can go NEGATIVE (price inflation).
+
+    Plain log normalisation cannot take negatives, and the naive alternatives are
+    worse than a numerical nuisance: ranking deflation as the least-stressed state
+    would put Afghanistan's negative rate above every stable economy. Deflation
+    usually signals demand collapse, not stability, so negatives are floored to
+    zero — read as 'no inflationary stress', never as protective — and the
+    positive tail is then scaled by order of magnitude as elsewhere."""
+    floored = [None if v is None else max(0.0, float(v)) for v in values]
+    return log_minmax_normalise(floored, direction)
+
+
 def normalise(values, direction, method):
     if method == "regime":
         return regime_normalise(values)
     if method == "log":
         return log_minmax_normalise(values, direction)
+    if method == "log_floor0":
+        return log_floor0_normalise(values, direction)
     return percentile_normalise(values, direction)
 
 
@@ -949,6 +1166,10 @@ def build_payload():
     # Other systemic antecedents: coups (Powell & Thyne) and regime type (V-Dem).
     coups, coups_meta = get_coups(countries)
     regime, regime_meta = get_regime(countries)
+    # Antecedent social: horizontal (between-group) inequality, and the food-price
+    # transmission into secondary impacts.
+    exclusion, exclusion_meta = get_exclusion(countries)
+    foodprice, foodprice_meta = get_food_prices(countries)
     # Election calendar (Wikidata) — a temporal flashpoint flag, not a structural
     # indicator. Degrades gracefully to empty if WDQS is unavailable.
     elections, election_meta = get_elections(countries)
@@ -961,6 +1182,8 @@ def build_payload():
         "coups": (lambda iso: {"value": coups[iso]["value"], "year": coups[iso].get("year")},
                   coups, coups_meta),
         "regime": (lambda iso: regime[iso], regime, regime_meta),
+        "exclusion": (lambda iso: exclusion[iso], exclusion, exclusion_meta),
+        "foodprice": (lambda iso: foodprice[iso], foodprice, foodprice_meta),
     }
     indicator_data = {}
     indicator_meta = {}
@@ -1026,6 +1249,10 @@ def build_payload():
                 src_name, src_url = COUPS_SOURCE, COUPS_URL
             elif src == "regime":
                 src_name, src_url = REGIME_SOURCE, REGIME_URL
+            elif src == "exclusion":
+                src_name, src_url = EXCLUSION_SOURCE, EXCLUSION_URL
+            elif src == "foodprice":
+                src_name, src_url = FOODPRICE_SOURCE, FOODPRICE_URL
             else:
                 src_name = f"World Bank · {code}"
                 src_url = f"{WB}/country/{iso}/indicator/{code}"
@@ -1146,6 +1373,7 @@ def build_payload():
         "framework_stages": STAGES,
         "indicator_defs": INDICATORS,
         "data_gaps": DATA_GAPS,
+        "framework_note": FRAMEWORK_NOTE,
         "sources": SOURCES,
         # Constants the browser uses to recompute the score live as layers toggle.
         "scoring": {
@@ -1242,6 +1470,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, cached_payload(force=force)); return
             if path == "/api/sources":
                 self._send(200, {"sources": SOURCES, "data_gaps": DATA_GAPS,
+                                 "framework_note": FRAMEWORK_NOTE,
                                  "indicator_defs": INDICATORS, "framework_stages": STAGES}); return
             if path == "/api/health":
                 self._send(200, {"ok": True}); return

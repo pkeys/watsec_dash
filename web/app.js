@@ -112,7 +112,8 @@ function refresh(){
 }
 
 /* ---------- data-layer toggle panel ---------- */
-const SHORT_SOURCE = {worldbank:'WB', ucdp:'UCDP', coups:'P&T', regime:'V-Dem', news:'RSS'};
+const SHORT_SOURCE = {worldbank:'WB', ucdp:'UCDP', coups:'P&T', regime:'V-Dem',
+                      exclusion:'V-Dem', foodprice:'FAO', news:'RSS'};
 function initLayers(){
   const wrap = $('#layerToggles'); wrap.innerHTML='';
   // indicators grouped by framework stage
