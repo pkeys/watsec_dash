@@ -214,6 +214,7 @@ function initLegend(){
     const n = DATA.countries.filter(x=>x.tier===t).length;
     const li = el('li');
     const active = state.minTier===t;
+    li.dataset.tier = t;
     li.className = (t!=='insufficient_data'?'clickable':'') + (active?' sel':'');
     li.innerHTML = `<span class="dot" style="background:${tcol(t)}"></span>${TIERS[t].label}<span class="lc">${n}</span>`;
     if(t!=='insufficient_data'){
@@ -222,6 +223,17 @@ function initLegend(){
         $('#filterTier').value = state.minTier; renderAll(); };
     }
     ul.appendChild(li);
+  });
+}
+
+/* Keep the legend's selected-tier highlight in step with state.minTier.
+   initLegend() only runs on a data refresh, so without this the highlight
+   stayed wherever it was at load time while the filter itself moved on. */
+function syncLegendSelection(){
+  const ul = $('#legend');
+  if(!ul) return;
+  ul.querySelectorAll('li[data-tier]').forEach(li=>{
+    li.classList.toggle('sel', li.dataset.tier === state.minTier);
   });
 }
 
@@ -706,7 +718,7 @@ function renderDisturbanceFeed(){
   });
 }
 
-function renderAll(){ renderMap(); renderHotlist(); renderFeeds(); }
+function renderAll(){ syncLegendSelection(); renderMap(); renderHotlist(); renderFeeds(); }
 
 /* ---------------- drill-down drawer ---------------- */
 const TIER_NOTE = {
@@ -1004,7 +1016,7 @@ function buildMethod(){
     humanitarian, water and conflict feeds. An article counts only if it sits on the framework's pathway —
     it must mention a <b>water disturbance</b> term (drought, flood, dam, monsoon…) and a country; articles
     that <i>also</i> mention instability/grievance are weighted higher as a water→instability <b>nexus</b>.
-    Matches accumulate over a rolling <b>${(DATA.provenance&&DATA.provenance.news&&DATA.provenance.news.window_days)||7}-day window</b>
+    Matches are counted over a <b>${(DATA.provenance&&DATA.provenance.news&&DATA.provenance.news.window_days)||14}-day window anchored to publication date</b>
     (a single snapshot is too sparse), each kept with its headline, source and link.</p>
     <p>This is the deliberate complement to UCDP: <b>UCDP is the deep, authoritative, lagged record</b>
     (to 2024); the <b>news signal is the live skim</b> that can flag a water-linked tension <i>before</i> it
