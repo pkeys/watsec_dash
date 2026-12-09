@@ -911,7 +911,11 @@ def get_food_prices(countries):
         key = (row.get("Area Code (M49)") or "").strip().lstrip("'")
         if not key.isdigit():
             continue
-        iso = m49.get(str(int(key)))
+        # M49 codes are zero-padded to three digits ("032" = Argentina) and the
+        # lookup table is keyed that way. int() would strip the padding and drop
+        # every country numbered below 100 — silently, since a missing key is
+        # indistinguishable from a country FAOSTAT simply does not cover.
+        iso = m49.get(key.zfill(3))
         if not iso or iso not in countries:
             continue
         try:
