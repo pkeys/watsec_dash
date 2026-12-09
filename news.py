@@ -18,6 +18,9 @@ Every counted article keeps its source, headline, link and date, so the signal
 is fully traceable back to the reporting that produced it.
 """
 
+import calendar
+import datetime
+import email.utils
 import gzip
 import html
 import re
@@ -114,6 +117,45 @@ def _strip_html(s):
     return _norm(html.unescape(re.sub(r"<[^>]+>", " ", s or "")))
 
 
+def parse_published(s, now=None):
+    """Parse an RSS/Atom date string to a UTC epoch int, or None if unparseable.
+
+    Feeds are inconsistent: RSS uses RFC 2822 ('Tue, 09 Dec 2026 10:49:14 GMT'),
+    Atom and Dublin Core use ISO 8601 ('2026-12-09T10:49:14Z'). We try both with
+    the standard library only. A date with no timezone is read as UTC.
+
+    Dates in the future (feed clock errors) or absurdly old are rejected, so a
+    single malformed entry cannot pin an article inside or outside the window.
+    """
+    s = (s or "").strip()
+    if not s:
+        return None
+    dt = None
+    # RFC 2822 — the RSS <pubDate> norm.
+    try:
+        dt = email.utils.parsedate_to_datetime(s)
+    except (TypeError, ValueError, IndexError):
+        dt = None
+    if dt is None:
+        # ISO 8601 — Atom <updated>/<published> and dc:date. Python 3.8's
+        # fromisoformat rejects a trailing 'Z', so normalise it first.
+        iso = s[:-1] + "+00:00" if s.endswith(("Z", "z")) else s
+        try:
+            dt = datetime.datetime.fromisoformat(iso)
+        except ValueError:
+            return None
+    if dt.tzinfo is None:
+        ts = calendar.timegm(dt.timetuple())          # naive -> treat as UTC
+    else:
+        ts = int(dt.timestamp())
+    now = now or int(time.time())
+    if ts > now + 86400:                 # more than a day ahead: bad feed clock
+        return None
+    if ts < now - 365 * 86400:           # older than a year: not a live signal
+        return None
+    return int(ts)
+
+
 def fetch_feed(url, timeout=12):
     """Fetch + parse one RSS/Atom feed with stdlib. Returns list of entries."""
     req = urllib.request.Request(url, headers={
@@ -206,10 +248,23 @@ def _load_store(path):
     return {"articles": {}}
 
 
-def harvest(countries, store_path=None, window_days=7, max_per_feed=40, now=None):
+def _effective_ts(a):
+    """The time an article counts AT: its own publication date where the feed
+    gave us a usable one, otherwise when we first saw it."""
+    return a.get("published_ts") or a.get("first_seen", 0)
+
+
+def harvest(countries, store_path=None, window_days=14, max_per_feed=40, now=None):
     """Harvest feeds, attribute water-linked-instability articles to countries,
-    and maintain a ROLLING window store so the signal accumulates across refreshes
-    (a single snapshot is too sparse; UCDP is the deep record, this is the live skim).
+    and aggregate them over a window defined by PUBLICATION DATE.
+
+    The window is anchored to when each article was published, not to when this
+    process first saw it, so the same feed contents yield the same signal
+    regardless of how long the server has been running. A store is still kept,
+    because RSS exposes only the most recent items per feed and a single fetch
+    therefore reaches a few days back at best; but the store now accumulates
+    evidence toward a fixed, reconstructible window rather than defining it.
+    Articles whose feed gave no parseable date fall back to first-seen time.
 
     Returns (data, meta) where data[iso] = {water_articles, nexus_articles,
     signal_raw, samples[]} aggregated over the window."""
@@ -223,9 +278,10 @@ def harvest(countries, store_path=None, window_days=7, max_per_feed=40, now=None
 
     store = _load_store(store_path)
     articles = {u: a for u, a in store.get("articles", {}).items()
-                if a.get("first_seen", 0) >= cutoff}  # prune stale
+                if _effective_ts(a) >= cutoff}  # prune by publication date
 
     feeds_ok, feeds_failed, scanned, new_relevant = 0, [], 0, 0
+    undated, too_old = 0, 0
     for name, url in FEEDS:
         try:
             entries = fetch_feed(url)
@@ -247,9 +303,16 @@ def harvest(countries, store_path=None, window_days=7, max_per_feed=40, now=None
                 continue
             groups = [{"label": label, "iso": iso}
                       for rx, label, iso in group_res if rx.search(blob)]
+            pub_ts = parse_published(e["published"], now=now)
+            if pub_ts is None:
+                undated += 1
+            elif pub_ts < cutoff:
+                too_old += 1
+                continue          # published before the window: not a live signal
             articles[link] = {
                 "headline": e["title"][:170], "source": name, "url": link,
-                "published": e["published"][:25], "first_seen": now,
+                "published": e["published"][:40], "published_ts": pub_ts,
+                "first_seen": now,
                 "nexus": bool(instab_re.search(blob)), "countries": hits,
                 "groups": groups,
             }
@@ -266,7 +329,7 @@ def harvest(countries, store_path=None, window_days=7, max_per_feed=40, now=None
     # Aggregate the rolling window per country.
     data = {iso: {"water_articles": 0, "nexus_articles": 0, "signal_raw": 0,
                   "samples": [], "groups": {}} for iso in countries}
-    for a in sorted(articles.values(), key=lambda x: -x["first_seen"]):
+    for a in sorted(articles.values(), key=lambda x: -_effective_ts(x)):
         for iso in a["countries"]:
             if iso not in data:
                 continue
@@ -286,11 +349,19 @@ def harvest(countries, store_path=None, window_days=7, max_per_feed=40, now=None
         d["groups"] = [{"label": k, "mentions": v} for k, v in
                        sorted(d["groups"].items(), key=lambda kv: -kv[1])]
 
+    dated = sum(1 for a in articles.values() if a.get("published_ts"))
+    oldest = min((_effective_ts(a) for a in articles.values()), default=None)
     meta = {
         "harvested_at": now, "window_days": window_days,
+        "window_basis": "publication date (falls back to first-seen when a feed "
+                        "gives no parseable date)",
+        "window_start": cutoff,
+        "window_oldest_article": oldest,
+        "window_depth_days": round((now - oldest) / 86400.0, 1) if oldest else 0,
         "feeds_total": len(FEEDS), "feeds_ok": feeds_ok, "feeds_failed": feeds_failed,
         "articles_scanned": scanned, "new_relevant": new_relevant,
-        "window_articles": len(articles),
+        "articles_undated": undated, "articles_before_window": too_old,
+        "window_articles": len(articles), "window_articles_dated": dated,
         "water_terms": len(WATER_TERMS), "instability_terms": len(INSTABILITY_TERMS),
     }
     return data, meta

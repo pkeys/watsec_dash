@@ -191,10 +191,10 @@ SOURCES = [
      "api": "Wikidata SPARQL (primary) → Wikipedia 'List of elections in <year>' (fallback)",
      "license": "CC0 (Wikidata) / CC BY-SA (Wikipedia)", "auth": "none (open)",
      "role": "Upcoming national elections as a temporal flashpoint flag. Within the anticipation window it nudges the live alert; never the structural score."},
-    {"id": "news", "name": "Open RSS news feeds (16 humanitarian / water / conflict sources)",
+    {"id": "news", "name": "Open RSS news feeds (22 humanitarian / water / conflict sources)",
      "url": "https://www.thenewhumanitarian.org", "api": "RSS / Atom (see news.py registry)",
      "license": "Headlines & links only, per each publisher", "auth": "none (open)",
-     "role": "Real-time water→instability media signal (rolling 7-day window): an emerging-watch complement to UCDP's lagged record. Nudges the live alert; never the structural score."},
+     "role": "Real-time water→instability media signal over a 14-day window anchored to each article's PUBLICATION date (not to when this server first saw it), so the signal is reconstructible rather than dependent on uptime. An emerging-watch complement to UCDP's lagged record. Nudges the live alert; never the structural score."},
     {"id": "basemap", "name": "Natural Earth geometry (country borders + 50m river centerlines)",
      "url": "https://www.naturalearthdata.com/", "api": "/api/world, /api/rivers (cached locally)",
      "license": "Public domain (Natural Earth)", "auth": "none",
@@ -992,7 +992,8 @@ def build_payload():
         if d["iso3"]:
             dist_by_iso.setdefault(d["iso3"], []).append(d)
 
-    # Live news signal — water-linked instability chatter (rolling 7-day window).
+    # Live news signal — water-linked instability chatter over a 14-day window
+    # anchored to publication date (see news.harvest).
     # Complements UCDP: UCDP is the deep, lagged record; this is the real-time skim.
     try:
         news_data, news_meta = news.harvest(
@@ -1062,7 +1063,7 @@ def build_payload():
             "water_articles": nd.get("water_articles", 0),
             "nexus_articles": nd.get("nexus_articles", 0),
             "samples": nd.get("samples", []),
-            "window_days": news_meta.get("window_days", 7),
+            "window_days": news_meta.get("window_days", 14),
         }
         # 'Emerging' = current water→instability reporting exists for this country.
         emerging = media["nexus_articles"] >= 1

@@ -155,7 +155,10 @@ Remaining categories without a suitable open, global quantitative dataset are ma
   paths degrade gracefully to empty. `python3 seed_elections.py` force-seeds the Wikidata cache when WDQS is up.
 - **Open RSS news feeds (22 humanitarian / water / conflict sources)** — `news.py` — a
   stdlib RSS harvester (no `feedparser`). Articles that mention a water-disturbance term
-  **and** a country accumulate over a rolling 7-day store (`cache/news_store.json`),
+  **and** a country are counted over a 14-day window anchored to each article's
+  **publication date** — not to when the server first saw it — so the signal is
+  reconstructible rather than a function of uptime (`cache/news_store.json` accumulates
+  evidence toward that fixed window, since RSS exposes only recent items per feed),
   producing a real-time *water→instability* signal that complements UCDP's lagged record.
   Each article keeps its headline, source and link. The signal nudges the live **alert**
   (capped, nexus-weighted) and flags "emerging" countries — it is **not** folded into the
