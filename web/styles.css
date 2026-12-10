@@ -4,7 +4,15 @@
   --accent:#4ea8ff; --accent2:#7c5cff;
   --watch:#3b82a0; --elevated:#e0b341; --high:#f0742a; --critical:#e23b56;
   --insuff:#5a637a;
-  --dr:#e0a341; --fl:#3fa7e0; --tc:#b06cf0;
+  /* Disturbance type is nominal and is encoded by SHAPE on the map, so these
+     hues no longer carry type there. They collided with the ordered tier ramp
+     anyway: --dr #e0a341 sat two units from --elevated #e0b341, and --fl
+     #3fa7e0 next to --watch #3b82a0, i.e. the same colour meaning two
+     different things on one map. --dist is the single reserved
+     "active disturbance" hue, chosen outside the tier ramp and outside a
+     blue/brown anomaly field. --fl is kept only for the news water icon. */
+  --dist:#d95ff0;
+  --dr:#d95ff0; --fl:#3fa7e0; --tc:#d95ff0;
   --font:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
   --mono:'SF Mono',ui-monospace,'Cascadia Code',Menlo,monospace;
 }
@@ -74,9 +82,10 @@ a:hover{text-decoration:underline}
 .dtypes{display:flex;gap:6px;margin-top:4px}
 .dchip{flex:1;text-align:center;padding:6px 4px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);cursor:pointer;font-size:11px;color:var(--muted);user-select:none}
 .dchip.on{color:#04121f;font-weight:600}
-.dchip[data-t=DR].on{background:var(--dr);border-color:var(--dr)}
-.dchip[data-t=FL].on{background:var(--fl);border-color:var(--fl)}
-.dchip[data-t=TC].on{background:var(--tc);border-color:var(--tc)}
+.dchip[data-t=DR].on,.dchip[data-t=FL].on,.dchip[data-t=TC].on{background:var(--dist);border-color:var(--dist)}
+/* The shape glyph is the type encoding; it must survive on the chip too, so
+   identity is never carried by colour alone. */
+.dglyph{display:inline-block;margin-right:5px;font-size:10px;line-height:1;vertical-align:1px}
 
 .hotlist{list-style:none;margin:0;padding:0;overflow-y:auto;flex:1}
 .hotlist li{display:flex;align-items:center;gap:9px;padding:8px 8px;border-radius:8px;cursor:pointer;border:1px solid transparent}
@@ -136,7 +145,7 @@ a:hover{text-decoration:underline}
 .dcard:hover,.ccard:hover{border-color:var(--accent)}
 .dcard-top{display:flex;align-items:center;gap:9px;margin-bottom:4px}
 .badge{font-size:10px;font-weight:700;padding:2px 7px;border-radius:20px;letter-spacing:.5px;text-transform:uppercase;color:#0a0e16}
-.badge.DR{background:var(--dr)}.badge.FL{background:var(--fl)}.badge.TC{background:var(--tc)}
+.badge.DR,.badge.FL,.badge.TC{background:var(--dist)}
 .alvl{margin-left:auto;font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px}
 .alvl.Red{background:rgba(226,59,86,.18);color:#ff7a90}
 .alvl.Orange{background:rgba(240,116,42,.18);color:#ffa666}

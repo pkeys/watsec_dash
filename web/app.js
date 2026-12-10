@@ -10,11 +10,32 @@ const TIERS = {
   insufficient_data:{label:'Insufficient data', color:'#5a637a', rank:0},
   unknown:    {label:'Unknown',  color:'#5a637a', rank:-1},
 };
+// Disturbance type is NOMINAL -- drought, flood and cyclone have no order --
+// so it is encoded by SHAPE, not colour. Colour on this map is reserved for the
+// ordered things: tier (the dots' hue ramp) and, when the forecast layer lands,
+// the anomaly field. The old colours collided with that ramp anyway: drought
+// #e0a341 against tier "elevated" #e0b341 is a two-unit difference, and flood
+// #3fa7e0 sits next to tier "watch" #3b82a0. `color` is retained because the
+// panel badges still key off it; the map no longer uses it.
 const DTYPE = {
-  DR:{label:'Drought',color:'#e0a341'},
-  FL:{label:'Flood',color:'#3fa7e0'},
-  TC:{label:'Tropical cyclone',color:'#b06cf0'},
+  DR:{label:'Drought',          color:'#e0a341', shape:'triangle'},
+  FL:{label:'Flood',            color:'#3fa7e0', shape:'square'},
+  TC:{label:'Tropical cyclone', color:'#b06cf0', shape:'diamond'},
 };
+// One reserved hue for "active disturbance", outside the tier ramp
+// (teal->amber->orange->red) and outside a blue/brown anomaly field.
+const DOT_RING    = 'rgba(226,236,255,.78)';
+const DIST_FILL   = '#d95ff0';
+const DIST_STROKE = '#0a0e16';
+
+// Shape generators, drawn around (x,y) at half-size s.
+function distPath(type, x, y, s){
+  const sh = (DTYPE[type]||{}).shape || 'diamond';
+  if(sh === 'triangle')  return `M${x-s},${y-s*0.72} L${x+s},${y-s*0.72} L${x},${y+s} Z`;
+  if(sh === 'square'){ const q = s*0.82;
+                         return `M${x-q},${y-q} H${x+q} V${y+q} H${x-q} Z`; }
+  return `M${x},${y-s} L${x+s},${y} L${x},${y+s} L${x-s},${y} Z`;   // diamond
+}
 const STAGE_TINT = {
   systemic:'#7c9cff', disturbance:'#3fa7e0', direct:'#43c6b8',
   secondary:'#e0b341', social:'#f0742a', actors:'#b06cf0', instability:'#e23b56',
@@ -251,7 +272,8 @@ function initFilters(){
   const CHIP = {DR:'Drought', FL:'Flood', TC:'Cyclone'};
   Object.entries(DTYPE).forEach(([k,v])=>{
     const c = el('div','dchip on'); c.dataset.t=k;
-    c.textContent = CHIP[k]||v.label;
+    const g = {triangle:'&#9660;', square:'&#9632;', diamond:'&#9670;'}[v.shape] || '';
+    c.innerHTML = `<span class="dglyph">${g}</span>${CHIP[k]||v.label}`;
     c.title = v.label + (k==='TC'?' (hurricane / typhoon)':'');   // full label on hover
     c.onclick=()=>{ c.classList.toggle('on'); if(state.dtypes.has(k))state.dtypes.delete(k);else state.dtypes.add(k); renderMap(); };
     df.appendChild(c);
@@ -464,7 +486,10 @@ function renderMap(){
   const sel = gDots.selectAll('circle').data(cs, c=>c.iso3);
   sel.exit().remove();
   sel.enter().append('circle')
-      .attr('stroke','#0a0e16')
+      // A light ring, not the old near-black one. The dark stroke vanished
+      // against the dark basemap and would vanish again under a forecast
+      // wash; separating by LIGHTNESS holds over any hue underneath.
+      .attr('stroke', DOT_RING)
       .style('cursor','pointer')
       .on('mouseover',(e,c)=>{ pauseSpin(); highlightDot(c.iso3,true); showTip(e, `<b>${c.name}</b><br>${TIERS[c.tier].label} · alert ${fmt(c.alert_score)}`); })
       .on('mousemove',(e,c)=>moveTip(e))
@@ -480,8 +505,14 @@ function renderMap(){
         node.attr('display', vis?null:'none')
           .attr('cx', p?p[0]:0).attr('cy', p?p[1]:0)
           .attr('r', dotR(c.alert_score)/markDiv())
-          .attr('stroke-width', 0.8/markDiv())
-          .attr('fill-opacity', 0.92);
+          // Ring width PROPORTIONAL to the dot, not flat. dotR spans 1.8-6.8px,
+          // so a fixed 1.1px ring was ~38% of the smallest dots' diameter and
+          // squeezed the tier colour out of the many low-alert marks, turning
+          // them into white blobs. Scaling it keeps the ring a constant
+          // fraction of the mark, and because dotR already tracks alert score
+          // the highest-alert dots get the strongest ring for free.
+          .attr('stroke-width', Math.max(0.42, dotR(c.alert_score)*0.21)/markDiv())
+          .attr('fill-opacity', 0.95);
         node.transition().duration(280).attr('fill', tcol(c.tier));  // smooth tier change
       });
   renderDisturbancesD3(k);
@@ -535,7 +566,7 @@ function highlightDot(iso, on){
   node.raise()
     .transition().duration(120)
     .attr('r', (on?dotR(c.alert_score)*1.7:dotR(c.alert_score))/md)
-    .attr('stroke', on?'#fff':'#0a0e16')
+    .attr('stroke', on?'#fff':DOT_RING)
     .attr('stroke-width', (on?1.6:0.8)/md);
 }
 
@@ -545,7 +576,7 @@ function renderDisturbancesD3(k){
   sel.exit().remove();
   sel.enter().append('path')
       .style('cursor','pointer')
-      .attr('stroke','#0a0e16')
+      .attr('stroke',DIST_STROKE)
       .on('mouseover',(e,d)=>showTip(e,`<span class="badge ${d.type}">${DTYPE[d.type].label}</span> <b>${d.alert}</b><br>${d.name}<br><span class="muted small">${d.severity||''}</span>`))
       .on('mousemove',(e)=>moveTip(e))
       .on('mouseout',hideTip)
@@ -557,9 +588,9 @@ function renderDisturbancesD3(k){
         const s = (d.alert_rank>=3?5.5:4.2)/markDiv();
         d3.select(this)
           .attr('display', vis?null:'none')
-          .attr('d', p?`M${p[0]},${p[1]-s} L${p[0]+s},${p[1]} L${p[0]},${p[1]+s} L${p[0]-s},${p[1]} Z`:null)
-          .attr('fill', DTYPE[d.type].color).attr('fill-opacity',.92)
-          .attr('stroke-width',0.8/markDiv())
+          .attr('d', p?distPath(d.type, p[0], p[1], s):null)
+          .attr('fill', DIST_FILL).attr('fill-opacity',.95)
+          .attr('stroke-width',1.0/markDiv())
           .attr('class', d.alert_rank>=3?'pulse-dot':null);
       });
 }
