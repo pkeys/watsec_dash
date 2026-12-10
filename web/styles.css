@@ -404,3 +404,12 @@ footer.cite{margin-top:34px;padding-top:16px;border-top:1px solid var(--line);co
 .theme-tab{ min-width:36px; padding:7px 10px; font-size:14px; line-height:1; }
 /* the forecast hatch pattern's two rects (SVG <defs>) follow the theme */
 .hatch-bg{ fill:var(--land); } .hatch-fg{ fill:var(--hatch-fg); }
+
+/* stage 2: disturbance state (SPEI) — shown, never scored */
+.spei-spark{ margin:6px 0 2px; max-width:340px; }
+.spei-svg{ display:block; overflow:visible; }
+.spei-key{ display:flex; gap:12px; font-size:10px; color:var(--muted); margin-top:2px; }
+.spei-key span{ display:inline-flex; align-items:center; gap:4px; }
+.spei-key i{ display:inline-block; width:14px; height:1.2px; }
+/* a state bar is not a score bar: dashed outline marks it as "beside the score" */
+.spark-state .spark-bar, .minibars .mb-state{ outline:1px dashed var(--line); outline-offset:-1px; }

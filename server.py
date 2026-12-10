@@ -135,9 +135,10 @@ INDICATORS = [
     # 2. Water disturbance — intentionally EMPTY of structural indicators.
     # §3.2 defines a water disturbance as an EVENT or regime shift (flood, drought,
     # storm, shifting rainfall variability), not a standing property of a water
-    # economy. The live GDACS layer is therefore the whole of this category, which
-    # is what Figure 1 shows entering the framework from the left. Baseline water
-    # stress moved to stage 1 as structural water dependence.
+    # economy. Baseline water stress moved to stage 1 as structural water
+    # dependence. Stage 2 is filled instead by a DISTURBANCE STATE that sits beside
+    # the susceptibility score and never enters it: the live GDACS events plus the
+    # observed water-balance anomaly (SPEI, see disturbance_state() below).
 
     # 3. Direct impacts
     {"code": "SL.AGR.EMPL.ZS", "stage": "direct", "dir": +1,
@@ -205,8 +206,11 @@ FRAMEWORK_NOTE = (
     "disturbance in view, so it reads those categories as susceptibility to such "
     "impacts — exposure and vulnerability — rather than as impacts observed after "
     "an event. Stage 2 holds no structural indicator by design: §3.2 defines a "
-    "water disturbance as an event or regime shift, so the live GDACS layer is "
-    "the whole of that category."
+    "water disturbance as an event or regime shift. It is filled instead by a "
+    "disturbance state shown beside the susceptibility score and never added to "
+    "it: live GDACS events, and the observed water-balance anomaly (SPEI-3 and "
+    "SPEI-12 against 1991-2020) as the share of a country's land that is "
+    "severely dry or severely wet."
 )
 
 SOURCES = [
@@ -256,6 +260,12 @@ SOURCES = [
      "api": "/api/prognostic, /api/prognostic/grid (precomputed by tools/prognostic_precompute.py)",
      "license": "NOAA NMME project data; cite Kirtman et al. (2014), BAMS 95:585-601", "auth": "none (open)",
      "role": "Seasonal forecast LAYER, painted under the framework: multi-model-mean precipitation (% of normal) and 2 m temperature (K departure) against a 1991-2020 hindcast baseline, with tercile category and model agreement per country. Context only; never enters the susceptibility score or the alert."},
+    {"id": "spei", "name": "SPEI Global Drought Monitor (CSIC) — observed water-balance anomaly",
+     "url": "https://spei.csic.es/map/maps.html",
+     "api": "/api/spei (precomputed by tools/spei_precompute.py)",
+     "license": "Open data (CSIC); cite Vicente-Serrano et al. (2010), J. Climate 23:1696-1718",
+     "auth": "none (public monthly files)",
+     "role": "Stage-2 DISTURBANCE STATE: SPEI-3 (seasonal) and SPEI-12 (annual) re-standardised per grid cell against 1991-2020, averaged per country, with the share of land severely dry or wet (|SPEI| >= 1.5). Shown beside the susceptibility score; never added to it or to the alert. Public files lag the live monitor by a few months; the month is shown with every value."},
     {"id": "basemap", "name": "Natural Earth geometry (country borders + 50m river centerlines)",
      "url": "https://www.naturalearthdata.com/", "api": "/api/world, /api/rivers (cached locally)",
      "license": "Public domain (Natural Earth)", "auth": "none",
@@ -456,6 +466,18 @@ def get_disturbances():
                 continue
             geom = f.get("geometry", {}) or {}
             coords = geom.get("coordinates") or [None, None]
+            # Every affected country, not just the first. GDACS's top-level iso3
+            # names only one country even when an event spans many: a 10-country
+            # Central American drought was attached to Belize alone, so the other
+            # nine showed no disturbance. affectedcountries carries the full list.
+            primary = (p.get("iso3") or "").upper() or None
+            iso3s = []
+            for ac in p.get("affectedcountries") or []:
+                c3 = (ac.get("iso3") or "").upper() if isinstance(ac, dict) else ""
+                if c3 and c3 not in iso3s:
+                    iso3s.append(c3)
+            if primary and primary not in iso3s:
+                iso3s.insert(0, primary)
             events.append({
                 "id": p.get("eventid"),
                 "type": etype,
@@ -464,7 +486,8 @@ def get_disturbances():
                 "alert": p.get("alertlevel"),
                 "alert_rank": ALERT_RANK.get(p.get("alertlevel"), 0),
                 "country": p.get("country"),
-                "iso3": (p.get("iso3") or "").upper() or None,
+                "iso3": primary,
+                "iso3s": iso3s,
                 "from": p.get("fromdate"),
                 "to": p.get("todate"),
                 "severity": (p.get("severitydata") or {}).get("severitytext"),
@@ -1221,8 +1244,8 @@ def build_payload():
     disturbances, dist_meta = get_disturbances()
     dist_by_iso = {}
     for d in disturbances:
-        if d["iso3"]:
-            dist_by_iso.setdefault(d["iso3"], []).append(d)
+        for iso in d.get("iso3s") or ([d["iso3"]] if d["iso3"] else []):
+            dist_by_iso.setdefault(iso, []).append(d)
 
     # Live news signal — water-linked instability chatter over a 14-day window
     # anchored to publication date (see news.harvest).
@@ -1241,6 +1264,12 @@ def build_payload():
     stage_codes = {}
     for ind in INDICATORS:
         stage_codes.setdefault(ind["stage"], []).append(ind["code"])
+
+    # Observed water-balance anomaly (stage-2 disturbance state). Read from the
+    # build-time product; absent file -> no state, nothing else changes.
+    spei = _seed_json("spei.json") or {}
+    spei_meta = spei.get("_meta", {})
+    spei_data = spei.get("data", {})
 
     results = []
     for iso, meta in countries.items():
@@ -1291,6 +1320,19 @@ def build_payload():
 
         active = dist_by_iso.get(iso, [])
         max_alert = max([a["alert_rank"] for a in active], default=0)
+
+        # Stage-2 disturbance state: beside the score, never in it (nor in the
+        # alert). History for sparklines is served separately by /api/spei.
+        sp = spei_data.get(iso)
+        dstate = None
+        if sp:
+            dstate = {k: sp.get(k) for k in ("extent", "dry", "wet", "dry3", "wet3",
+                                             "dry12", "wet12", "spei3", "spei12",
+                                             "spei3_raw", "spei12_raw", "cells")}
+            dstate.update({"month": spei_meta.get("latest_month"),
+                           "baseline": spei_meta.get("baseline"),
+                           "source": "SPEI Global Drought Monitor (CSIC)",
+                           "source_url": spei_meta.get("url")})
 
         # Live news signal for this country (rolling window).
         nd = news_data.get(iso, {})
@@ -1359,6 +1401,7 @@ def build_payload():
             "indicators": indicators_out,
             "completeness": completeness,
             "active_disturbances": active,
+            "disturbance_state": dstate,
             "observed_instability": observed,
             "actors": actors,
             "media": media,
@@ -1400,6 +1443,9 @@ def build_payload():
             "regime": regime_meta,
             "news": news_meta,
             "elections": election_meta,
+            "spei": {k: spei_meta.get(k) for k in ("source", "url", "latest_month",
+                                                    "baseline", "severe_threshold",
+                                                    "citation", "generated_at")} if spei_meta else None,
         },
         "disturbances": disturbances,
         "countries": results,
@@ -1553,6 +1599,14 @@ class Handler(BaseHTTPRequestHandler):
                 t = prognostic_table()
                 if t is None:
                     self._send(404, {"error": "no prognostic table; run tools/prognostic_precompute.py"})
+                else:
+                    self._send(200, t)
+                return
+            if path == "/api/spei":
+                # per-country SPEI incl. 24-month history (~75 KB), for sparklines
+                t = _seed_json("spei.json")
+                if t is None:
+                    self._send(404, {"error": "no SPEI table; run tools/spei_precompute.py"})
                 else:
                     self._send(200, t)
                 return

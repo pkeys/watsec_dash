@@ -643,7 +643,7 @@ function renderDisturbancesD3(k){
       .on('mouseover',(e,d)=>showTip(e,`<span class="badge ${d.type}">${DTYPE[d.type].label}</span> <b>${d.alert}</b><br>${d.name}<br><span class="muted small">${d.severity||''}</span>`))
       .on('mousemove',(e)=>moveTip(e))
       .on('mouseout',hideTip)
-      .on('click',(e,d)=>{ const c=DATA.countries.find(x=>x.iso3===d.iso3); c?openCountry(c.iso3):(d.url&&window.open(d.url,'_blank')); })
+      .on('click',(e,d)=>{ const c=distCountries(d)[0]; c?openCountry(c.iso3):(d.url&&window.open(d.url,'_blank')); })
     .merge(sel)
       .each(function(d){
         const p = projection([d.lon,d.lat]);
@@ -1017,10 +1017,10 @@ function renderFeeds(){
   const cf = $('#countryFeed'); cf.innerHTML='';
   filteredCountries().slice(0,60).forEach(c=>{
     const card = el('div','ccard');
-    const stages = DATA.framework_stages.filter(([k])=>c.stages[k]!=null);
+    const stages = DATA.framework_stages.filter(([k])=>stageShown(c,k).v!=null);
     const bars = stages.map(([k,lab])=>{
-      const v=c.stages[k];
-      return `<div class="mb" title="${lab}: ${fmt(v)}"><i style="height:${v}%;background:${stageTint(k)}"></i><span>${k.slice(0,4)}</span></div>`;
+      const {v, state:st} = stageShown(c,k);
+      return `<div class="mb${st?' mb-state':''}" title="${lab}: ${fmt(v)}${st?' (disturbance state, not in score)':''}"><i style="height:${v}%;background:${stageTint(k)}"></i><span>${k.slice(0,4)}</span></div>`;
     }).join('');
     const sparks = c.active_disturbances.map(d=>`<span class="badge ${d.type}" style="margin-left:4px">${d.alert} ${DTYPE[d.type].label}</span>`).join('');
     card.innerHTML = `<div class="ccard-top">
@@ -1034,13 +1034,24 @@ function renderFeeds(){
   });
 }
 
+// Countries an event lands on, highest alert first. GDACS events can span many
+// countries (iso3s); older payloads carry only the single iso3.
+function distCountries(d){
+  const ids = (d.iso3s && d.iso3s.length) ? d.iso3s : (d.iso3 ? [d.iso3] : []);
+  return ids.map(i=>DATA.countries.find(c=>c.iso3===i)).filter(Boolean)
+    .sort((a,b)=>(b.alert_score||0)-(a.alert_score||0));
+}
+
 function renderDisturbanceFeed(){
   const df = $('#disturbanceFeed'); df.innerHTML='';
   const ds = DATA.disturbances.filter(d=>state.dtypes.has(d.type));
   if(!ds.length){ df.innerHTML='<p class="muted">No active water disturbances match the current filter.</p>'; }
   ds.forEach(d=>{
     const card = el('div','dcard');
-    const ctry = DATA.countries.find(c=>c.iso3===d.iso3);
+    const hit = distCountries(d), ctry = hit[0];
+    const landing = !hit.length ? '' : hit.length===1
+      ? `On <b>${ctry.name}</b> — standing susceptibility <b>${fmt(ctry.susceptibility)}</b> → <b style="color:${tcol(ctry.tier)}">${TIERS[ctry.tier].label}</b> alert. `
+      : `Lands on <b>${hit.length} countries</b>: ${hit.slice(0,4).map(c=>`<b>${c.name}</b> (<span style="color:${tcol(c.tier)}">${TIERS[c.tier].label}</span>)`).join(', ')}${hit.length>4?`, +${hit.length-4} more`:''}. `;
     card.innerHTML = `<div class="dcard-top">
         <span class="badge ${d.type}">${DTYPE[d.type].label}</span>
         <span style="font-weight:600">${d.name}</span>
@@ -1048,7 +1059,7 @@ function renderDisturbanceFeed(){
       <div class="muted small">${d.country||'—'} · ${(d.from||'').slice(0,10)} → ${(d.to||'').slice(0,10)}</div>
       ${d.severity?`<div class="small" style="margin-top:6px;color:var(--ink-soft)">${d.severity}</div>`:''}
       <div class="small" style="margin-top:7px">
-        ${ctry?`On <b>${ctry.name}</b> — standing susceptibility <b>${fmt(ctry.susceptibility)}</b> → <b style="color:${tcol(ctry.tier)}">${TIERS[ctry.tier].label}</b> alert. `:''}
+        ${landing}
         ${d.url?`<a href="${d.url}" target="_blank" rel="noopener">GDACS ↗</a>`:''}</div>`;
     card.onclick=()=> ctry ? openCountry(ctry.iso3) : (d.url&&window.open(d.url,'_blank'));
     df.appendChild(card);
@@ -1109,14 +1120,22 @@ function actorsBlock(c){
   }
   return html;
 }
+/* Value shown for a stage. Stage 2 has no scored indicators; it shows the
+   DISTURBANCE STATE instead (share of land severely dry or wet, SPEI), which
+   sits beside the susceptibility score and is never averaged into it. */
+function stageShown(c, k){
+  if(k==='disturbance' && c.stages[k]==null && c.disturbance_state && c.disturbance_state.extent!=null)
+    return {v:c.disturbance_state.extent, state:true};
+  return {v:c.stages[k], state:false};
+}
 /* compact 7-stage bar chart shown at the top of a drill-down */
 function stageSparkline(c){
   const bars = DATA.framework_stages.map(([k,label])=>{
-    const v = c.stages[k];
+    const {v, state:st} = stageShown(c,k);
     const tint = stageTint(k)||'#888';
     const h = v==null ? 0 : v;
     const lab = label.replace(/^\d+\.\s/,'');
-    return `<div class="spark" title="${lab}: ${v==null?'no data':fmt(v)}">
+    return `<div class="spark${st?' spark-state':''}" title="${lab}: ${v==null?'no data':fmt(v)}${st?' (disturbance state: % of land severely dry or wet; not in the score)':''}">
       <div class="spark-bar"><i style="height:${h}%;background:${tint}"></i></div>
       <span class="spark-k">${k.slice(0,4)}</span></div>`;
   }).join('');
@@ -1191,17 +1210,17 @@ function openCountry(iso3){
   // the seven-stage chain
   html += `<div class="dd-body"><div class="chain">`;
   DATA.framework_stages.forEach(([key,label],i)=>{
-    const score = c.stages[key];
+    const {v:score, state:isState} = stageShown(c,key);
     const gap = DATA.data_gaps.find(g=>g.stage===key);
     const inds = Object.entries(c.indicators).filter(([,v])=>v.stage===key);
-    const hasData = inds.some(([,v])=>v.raw!=null);
+    const hasData = inds.some(([,v])=>v.raw!=null) || (key==='disturbance' && !!c.disturbance_state);
     const tint = stageTint(key);
     html += `<div class="stage ${(!hasData||score==null)?'gap':''}">
       <div class="stage-head" onclick="this.parentNode.classList.toggle('collapsed')">
         <span class="stage-caret">▾</span>
         <span class="stage-num" style="color:${tint}">${i+1}</span>
         <span class="stage-title">${label.replace(/^\d+\.\s/,'')}</span>
-        ${score!=null?`<span class="stage-score" style="color:${tint}">${fmt(score)}</span>`:'<span class="stage-score" style="color:var(--dim);font-size:11px">no quantitative stream</span>'}</div>
+        ${score!=null?`<span class="stage-score" style="color:${tint}">${isState?`<span class="tag" style="margin-right:6px;font-weight:500">state · not in score</span>${fmt(score,0)}%`:fmt(score)}</span>`:'<span class="stage-score" style="color:var(--dim);font-size:11px">no quantitative stream</span>'}</div>
       <div class="stage-body">`;
     if(score!=null) html += `<div class="sbar"><i style="width:${score}%;background:${tint}"></i></div>`;
     inds.forEach(([code,v])=>{
@@ -1221,6 +1240,7 @@ function openCountry(iso3){
         </div></div>`;
     });
     if(key==='disturbance'){
+      html += speiBlock(c, tint);
       if(c.active_disturbances.length){
         html += `<div class="ind"><div class="ibar"><b style="color:var(--crit-ink)">LIVE</b></div><div class="imeta">
           <div class="ilabel">Live disturbance overlay</div>
@@ -1257,8 +1277,75 @@ function openCountry(iso3){
     disturbance occurs. It is not a forecast of conflict. Each figure links to its source above.</p>
     </div>`;
   inner.innerHTML = html;
+  fillSpeiSpark(c.iso3);
   dr.classList.add('on'); $('#scrim').classList.add('on');
 }
+/* ---------- stage 2: observed water-balance anomaly (SPEI) ---------- */
+let SPEI_HIST = null;            // /api/spei, fetched once on first drawer open
+const monthLabel = ym => { if(!ym) return '—'; const [y,m]=ym.split('-').map(Number);
+  return new Date(Date.UTC(y,m-1,1)).toLocaleDateString(undefined,{month:'short',year:'numeric',timeZone:'UTC'}); };
+const speiFmt = v => v==null ? '—' : (v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2);
+function speiWord(v){
+  if(v==null) return '';
+  const a=Math.abs(v), side = v<0?'dry':'wet';
+  return a>=2?`extremely ${side}`:a>=1.5?`severely ${side}`:a>=1?`moderately ${side}`:'near normal';
+}
+function speiBlock(c, tint){
+  const s = c.disturbance_state;
+  if(!s){
+    return `<div class="ind"><div class="ibar"><b style="color:var(--dim)">—</b></div><div class="imeta">
+      <div class="ilabel">Observed water-balance anomaly (SPEI)</div>
+      <div class="ival" style="color:var(--dim)">No SPEI value: the country is smaller than the 1° grid's land cells.</div></div></div>`;
+  }
+  const coarse = s.cells!=null && s.cells<=3
+    ? ` <span class="tag" title="Covered by ${s.cells} one-degree grid cell${s.cells>1?'s':''}: the shares jump in steps of ${Math.round(100/s.cells)}%.">coarse · ${s.cells} cell${s.cells>1?'s':''}</span>` : '';
+  return `<div class="ind"><div class="ibar"><i style="height:${s.extent??0}%;background:${tint};opacity:.7"></i><b>${fmt(s.extent,0)}%</b></div>
+    <div class="imeta">
+      <div class="ilabel">Observed water-balance anomaly (SPEI) · ${monthLabel(s.month)}${coarse}</div>
+      <div class="ival"><b>${fmt(s.dry,0)}%</b> of land severely dry, <b>${fmt(s.wet,0)}%</b> severely wet
+        (|SPEI| ≥ 1.5 over 3 or 12 months).</div>
+      <div class="ival">Country mean: 3-month ${speiFmt(s.spei3)} (${speiWord(s.spei3)}) · 12-month ${speiFmt(s.spei12)} (${speiWord(s.spei12)}), against ${s.baseline}.</div>
+      <div class="spei-spark" data-iso="${c.iso3}"><span class="muted small">loading 24-month history…</span></div>
+      <div class="irat">The climatic water balance (rain minus evaporative demand), standardised against each place's own 1991–2020 record, so −1.5 means the same departure everywhere. A disturbance is a departure from what a system is adapted to (§3.2), which is why it is measured locally. Shown as the <b>disturbance state</b>: beside the susceptibility score, never added to it or to the alert.
+        The monitor's own values (whole-record baseline) are ${speiFmt(s.spei3_raw)} and ${speiFmt(s.spei12_raw)}; they read drier because steady warming is counted as drought.</div>
+      <div class="src">source: <a href="${s.source_url}" target="_blank" rel="noopener">${s.source} ↗</a> · public files lag the live monitor by a few months</div>
+    </div></div>`;
+}
+async function fillSpeiSpark(iso){
+  const host = document.querySelector(`.spei-spark[data-iso="${iso}"]`);
+  if(!host) return;
+  try{
+    if(!SPEI_HIST){ const r = await fetch('api/spei'); if(!r.ok) throw new Error(r.status); SPEI_HIST = await r.json(); }
+  }catch(e){ host.innerHTML = '<span class="muted small">History unavailable.</span>'; return; }
+  const d = SPEI_HIST.data[iso], months = SPEI_HIST._meta.months;
+  if(!d){ host.innerHTML=''; return; }
+  host.innerHTML = speiSparkSVG(d.hist3, d.hist12, months);
+}
+/* 24-month sparkline: SPEI-12 (bold, stage tint) and SPEI-3 (thin, ink), on a
+   fixed -3..+3 scale so countries compare; the ±1.5 "severe" guides dashed.
+   One axis; hover a month for both values. */
+function speiSparkSVG(h3, h12, months){
+  const W=300, H=74, padL=22, padR=6, padT=6, padB=14, n=months.length;
+  const x = i => padL + i*(W-padL-padR)/(n-1);
+  const y = v => padT + (3-Math.max(-3,Math.min(3,v)))*(H-padT-padB)/6;
+  const line = arr => { let dd='', pen=false; arr.forEach((v,i)=>{ if(v==null){pen=false;return;}
+    dd += (pen?'L':'M')+x(i).toFixed(1)+','+y(v).toFixed(1); pen=true; }); return dd; };
+  const tint = stageTint('disturbance');
+  const guides = [1.5,0,-1.5].map(v=>`<line x1="${padL}" x2="${W-padR}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" ${v?'stroke-dasharray="3 3"':''} stroke-width="1"/>
+      <text x="${padL-4}" y="${y(v)+3}" text-anchor="end" font-size="8.5" fill="var(--dim)">${v>0?'+':v<0?'−':''}${Math.abs(v)}</text>`).join('');
+  const cells = months.map((m,i)=>`<rect x="${x(i)-(W-padL-padR)/(2*(n-1))}" y="${padT}" width="${(W-padL-padR)/(n-1)}" height="${H-padT-padB}" fill="transparent">
+      <title>${monthLabel(m)} · 3-month ${speiFmt(h3[i])} · 12-month ${speiFmt(h12[i])}</title></rect>`).join('');
+  return `<svg class="spei-svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="SPEI over the last 24 months">
+      ${guides}
+      <path d="${line(h3)}" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="${line(h12)}" fill="none" stroke="${tint}" stroke-width="2" stroke-linejoin="round"/>
+      <text x="${padL}" y="${H-3}" font-size="8.5" fill="var(--dim)">${monthLabel(months[0])}</text>
+      <text x="${W-padR}" y="${H-3}" font-size="8.5" fill="var(--dim)" text-anchor="end">${monthLabel(months[n-1])}</text>
+      ${cells}
+    </svg>
+    <div class="spei-key"><span><i style="background:${tint};height:2px"></i>12-month</span><span><i style="background:var(--muted)"></i>3-month</span><span class="dim">dashed: ±1.5 severe</span></div>`;
+}
+
 function closeDrawer(){ state.openIso = null; $('#drawer').classList.remove('on'); $('#scrim').classList.remove('on'); }
 $('#scrim').onclick = closeDrawer;
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDrawer();});
@@ -1368,6 +1455,23 @@ function buildMethod(){
     disturbance <b>raises</b> a country's score (Green +6, Orange +16, Red +28), and only a country that is
     both susceptible and currently disturbed can reach the top alert tiers — the framework's core
     relationship between standing conditions and a triggering event.</p>
+    <p>An event spanning several countries counts on <b>every</b> country GDACS lists as affected, not only
+    the first. A large drought can therefore raise twenty or more countries at once; GDACS's country list,
+    not its footprint, decides which.</p>
+    <p><b>Disturbance state (observed, not scored).</b> Stage 2 also shows the observed climatic water
+    balance from the <b>SPEI Global Drought Monitor</b> (CSIC): rain minus evaporative demand over the
+    past 3 months (seasonal) and 12 months (hydrological), standardised so that −1.5 is equally unusual
+    everywhere. Its headline is the <b>share of a country's land that is severely dry or severely wet</b>
+    (|SPEI| ≥ 1.5 on either window), a plain percentage. It is shown beside the susceptibility score and
+    is <b>never added to it or to the alert</b>: whether an observed anomaly should count as a disturbance
+    for the alert tiers is a framework judgement this prototype leaves open.</p>
+    <p class="muted small">Two choices, stated. (1) The monitor standardises over its whole 1950–present
+    record and estimates evaporative demand from temperature, so steady warming reads as ever-deeper
+    drought (land area at ≤ −1.5 in July: about 3% in 1955, 32% in 2026). Each grid cell is therefore
+    re-standardised against its own <b>1991–2020</b> record, the forecast layer's baseline: a disturbance is
+    a departure from what a system is adapted to. Recent years remain drier than that normal, partly real
+    and partly the temperature-only evaporation estimate. (2) The public files lag the live monitor by a
+    few months; every value carries its month. The 1° grid is coarse for small countries, which are flagged.</p>
 
     <h3>3 · Emerging news signal</h3>
     <p>A lightweight, standard-library RSS harvester skims ${(DATA.provenance&&DATA.provenance.news&&DATA.provenance.news.feeds_total)||16} open
