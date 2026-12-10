@@ -142,3 +142,101 @@ The banner reads "susceptibility, not a forecast" — deliberate and defensible.
 A forward-looking layer partly undoes that. Survivable if the prognostic
 contribution stays visually and numerically separable and the copy is rewritten
 honestly; not survivable if it is folded silently into one number.
+
+---
+
+# Revision — painted layer with queryable values
+
+Supersedes §4.1 and §4.2. The forecast is **not** folded into the score in any
+form, not even as a boost. It becomes a map layer you paint in, with the
+framework's tiers drawn on top, plus per-country values you can query alongside
+the score.
+
+This dissolves §4.3 and §4.4 rather than solving them. No weight is assigned to
+a forecast, so no skill-weighting scheme has to be invented; "susceptibility,
+not a forecast" stays literally true because susceptibility is untouched.
+
+The layer stack already expresses it. Inserting `gProg` after `gLand` puts
+borders, disturbance markers and hotspot dots above the forecast field by
+construction:
+
+```
+gSphere -> gGrat -> gLand -> [gProg] -> gBorders -> gLabels -> gDist -> gDots
+```
+
+## Making it queryable
+
+A raw anomaly cannot be ranked or filtered: -0.5 mm/day is catastrophic in the
+Sahel and noise in Indonesia. Two derived fields fix that, both from products
+published alongside the forecast in `hindcasts_test/`:
+
+- **percent of normal**, from `climatology/monthly/1991-2020/`
+- **tercile category**, from `terciles/seasonal/1991-2020/`
+
+So the query is a join, never a sum:
+
+> *Elevated-and-above countries where MAM precipitation is below normal with
+> at least 5 of 6 models agreeing.*
+
+Verified on the December 2026 initialisation: Philippines 51.5% of normal,
+below tercile, 6/6 agreement; Fiji 57.1%; Mexico 61.3%.
+
+## Tercile constraints, all measured
+
+1. **Six windows only** — AMJ, ASO, JJA, MAM, MJJ, NDJ. For a December
+   initialisation that is 5 of 10 leads; DJF, JFM, FMA, JAS and SON report
+   `tercile: null` rather than a guess.
+2. **Model subset.** Thresholds exist for COLA-RSMAS-CCSM4, CanESM5,
+   GEM5.2-NEMO, NASA-GEOSS2S and NCEP-CFSv2. The forecast's COLA-RSMAS-CESM1
+   and NOAA-SFS have none; NASA-GEOSS2S has thresholds but is not in the
+   current forecast. Each model is therefore classified against **its own**
+   thresholds and the result is a vote. Comparing a 6-model MME against
+   4-model thresholds would be incoherent.
+3. **Two file conventions, not duplicates.** `{model}.prec.{WIN}.terciles.nc`
+   carries an ensemble-member axis (20, 181, 360, ~20 MB).
+   `{model}.prec_sfc.{WIN}.terciles.nc` is the ensemble-mean estimator
+   (181, 360, ~1 MB) and differs from the member-mean by ~19%, so it is not
+   merely a collapsed copy. **Use the `_sfc` / `_2m` form** — it is what an
+   MME anomaly should be judged against, and 20x smaller. This also corrects
+   the earlier cost estimate: terciles are tens of MB, not ~4 GB.
+
+## Two judgements made, and why
+
+**Season labels mark the FIRST month of the window.** Verified rather than
+assumed, by reproducing `seasonal['Mar']` from the monthly file as
+`mean(Mar, Apr, May)`, RMS 0.000000. `Mar` is MAM. Had it been the centre
+month every value would have been silently mislabelled by a month.
+
+**Percent of normal is suppressed below a 0.25 mm/day climatology.** The ratio
+divides by the baseline, so it explodes where there is no rainy season: Kuwait's
+JAS baseline is 0.003 mm/day, which turned a trivial absolute anomaly into
+7868% of normal. 162 of 1639 country-windows are suppressed this way, and one
+more where the implied total fell below zero — physically impossible rainfall,
+produced when an MME anomaly meets a climatology from a different model subset.
+Both report `pct_suppressed` with a reason; the raw anomaly and the tercile
+survive. Temperature never gets a ratio at all: a percentage of a 297 K
+climatology would be meaningless, so it reports a K departure.
+
+## Skill — surfaced, not encoded
+
+`skill/plots/` holds 504 anomaly-correlation maps by variable, initialisation
+month and season, but they are PNGs, so skill cannot be applied
+programmatically. Link the matching ACC plot beside the layer and let the
+analyst judge. That fits the tool's provenance-first posture better than a
+weighting scheme invented here.
+
+## Tooling
+
+`tools/prognostic_precompute.py`, two stages:
+
+| stage | when | download | output |
+|---|---|---|---|
+| `static` | once | ~900 MB climatology + ~60 MB terciles | `prognostic_static.json`, ~730 KB |
+| `forecast` | monthly | ~73 MB | `prognostic.json`, ~560 KB |
+
+Both verified end to end. Static 30 s, forecast 6 s, 164 countries.
+
+**Not yet run at full width.** The committed tool was exercised with a single
+model, so tercile votes in any test output read n/1. A real run needs all five
+threshold-bearing models; the ~900 MB static download is a one-time cost that
+has not been incurred.
