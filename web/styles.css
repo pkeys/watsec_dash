@@ -133,6 +133,29 @@ a:hover{text-decoration:underline}
 .zoom-btns button{background:transparent;border:none;border-bottom:1px solid var(--line);color:var(--ink);width:30px;height:28px;font-size:15px;cursor:pointer;line-height:1}
 .zoom-btns button:last-child{border-bottom:none;font-size:13px}
 .zoom-btns button:hover{background:var(--panel2)}
+/* seasonal forecast layer panel (prototype) */
+.prog-panel{position:absolute;right:12px;bottom:10px;z-index:600;width:262px;background:rgba(12,16,24,.92);border:1px solid var(--line);border-radius:9px;padding:9px 10px;font-size:11.5px;color:var(--muted)}
+.prog-head{display:flex;justify-content:space-between;align-items:center;color:var(--ink);font-weight:600;font-size:12px;margin-bottom:7px}
+.prog-tag{font-weight:500;font-size:9.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+.prog-seg{width:100%}
+.prog-seg button{flex:1}
+.prog-body{margin-top:8px}
+.prog-row{display:flex;gap:6px;align-items:center}
+.prog-row .prog-seg{width:auto;flex:0 0 auto}
+.prog-row select{flex:1;min-width:0;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:5px 6px;font-family:inherit;font-size:11.5px}
+.prog-legend{margin-top:9px}
+.prog-legend .bar{display:flex;gap:2px}
+.prog-legend .sw{flex:1;height:12px;border-radius:2px}
+.prog-legend .ticks{display:flex;justify-content:space-between;margin-top:3px;font-family:var(--mono);font-size:9.5px;color:var(--muted)}
+.prog-legend .ends{display:flex;justify-content:space-between;margin-top:2px;font-size:10px;color:var(--ink)}
+.prog-legend .withheld{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:10.5px}
+.prog-legend .withheld i{display:inline-block;width:22px;height:11px;border-radius:2px;border:1px solid var(--line);background:repeating-linear-gradient(45deg,#1a2336 0 3px,#5d6b86 3px 4px)}
+.prog-readout{margin-top:8px;padding:6px 7px;background:var(--panel);border:1px solid var(--line);border-radius:6px;color:var(--ink);font-size:11.5px;min-height:30px;line-height:1.35}
+.prog-readout .sub{color:var(--muted);font-size:10.5px}
+.prog-foot{margin-top:7px;font-size:10px;line-height:1.4;color:var(--dim)}
+.prog-foot a{color:var(--muted)}
+.progband{stroke:rgba(8,11,18,.55);stroke-linejoin:round}
+.progctry{stroke:none}
 .map-tooltip{position:absolute;z-index:650;display:none;pointer-events:none;background:rgba(12,16,24,.94);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12px;color:var(--ink);max-width:240px;box-shadow:0 6px 20px rgba(0,0,0,.5)}
 .map-tooltip .badge{font-size:9px}
 

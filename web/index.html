@@ -105,6 +105,26 @@
           <button id="zoomReset" title="Reset view">⟳</button>
         </div>
       </div>
+      <div class="prog-panel" id="progPanel">
+        <div class="prog-head">Seasonal forecast <span class="prog-tag">not in score</span></div>
+        <div class="proj-switch prog-seg" id="progMode">
+          <button data-mode="off" class="active">Off</button>
+          <button data-mode="choro">Countries</button>
+          <button data-mode="field">Field</button>
+        </div>
+        <div class="prog-body" id="progBody" hidden>
+          <div class="prog-row">
+            <div class="proj-switch prog-seg" id="progVar">
+              <button data-v="prec" class="active">Precip</button>
+              <button data-v="tref">Temp</button>
+            </div>
+            <select id="progWin" aria-label="Forecast window"></select>
+          </div>
+          <div class="prog-legend" id="progLegend"></div>
+          <div class="prog-readout" id="progReadout">Hover the map for a value</div>
+          <div class="prog-foot" id="progFoot"></div>
+        </div>
+      </div>
       <div class="map-tooltip" id="mapTip"></div>
       <div class="map-note" id="lastUpdated"></div>
     </div>

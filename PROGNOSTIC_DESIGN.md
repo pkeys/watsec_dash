@@ -236,10 +236,8 @@ weighting scheme invented here.
 
 Both verified end to end. Static 30 s, forecast 6 s, 164 countries.
 
-**Not yet run at full width.** The committed tool was exercised with a single
-model, so tercile votes in any test output read n/1. A real run needs all five
-threshold-bearing models; the ~900 MB static download is a one-time cost that
-has not been incurred.
+Both have now been run at full width (all five threshold-bearing models); the
+committed outputs are from that run.
 
 ---
 
@@ -318,3 +316,91 @@ Spot check, December 2026, driest MAM outlooks with at least three of four
 models below normal: Philippines 45.5% of normal (4/4), Mexico 67.4% (4/4),
 Cambodia 77.2% (3/4), Thailand 78.2% (3/4), Vietnam 82.4% (3/4), Chile 88.6%
 (4/4).
+
+
+---
+
+# Painting it: two renderings, side by side (prototype)
+
+Both renderings are live behind a switch in the map's forecast panel
+(**Off / Countries / Field**), using the same palette, breaks, legend and
+cursor readout so the comparison is only about the geometry.
+
+| | Countries | Field |
+|---|---|---|
+| source | `/api/prognostic` (the queryable table) | `/api/prognostic/grid?var=&win=` |
+| unit painted | country area-weighted average | 1° cell |
+| matches the query | exactly | no: per-cell ratio, differs at borders |
+| shows within-country gradients | no | yes |
+| cost | none beyond the table | ~87 KB per window, contoured once in the browser |
+
+**Grid stage.** `--stage grid` writes `seed_cache/prognostic_grid.json`
+(1.7 MB, never shipped whole; the server serves one variable and window at a
+time). One signed byte per cell: precipitation as `40·log2(pct/100)` (1.7%
+steps over 1/9x-9x; log so that half and double are equal and opposite),
+temperature as `20·K`. `-128` = withheld on land, `-127` = off land. The
+ensemble climatology loop was factored out of the static stage so both use the
+same code; the static output was re-run and compared equal afterwards.
+
+**Why the grid is cut to land plus a two-cell margin.** Temperature has no
+gaps, so uncut, its lowest band would be one polygon covering the sphere,
+whose inside d3-geo cannot determine. Land plus margin is 40% of cells and less
+by area. Antarctica (south of 60°S) is left unpainted: no country, and its
+polygons would pass through the pole.
+
+## Defects found while verifying the field
+
+Verified by scanning the rendered page: at every sampled land pixel, compare
+the topmost painted band with the band the grid value calls for. The final
+state is at most 0.12% of pixels wrong (cell boundaries) in Robinson, Equal
+Earth and six globe rotations, for both variables. Getting there exposed five
+problems, one of them in data that had already been committed.
+
+1. **Russia's country mask included 602 cells of Arctic Ocean (17% of its
+   cells), and so did its forecast averages.** world-atlas does not cut rings at
+   the antimeridian; Russia's ring runs through Chukotka with longitude jumping
+   from +180 to -180, which the flat even-odd test read as an edge across the
+   map, flipping inside/outside between ~65 and 75°N. Both rasterisers now
+   unwrap longitudes and test at the three 360° shifts. Only Russia's mask
+   changed (3524 -> 2922 cells), and only its table entries moved, but
+   materially: DJF temperature departure +0.92 -> +0.52 K (sea-ice loss inflates
+   the ocean cells), MAM temperature tercile above -> near, JJA precipitation
+   tercile near -> mixed. The same bug cut a one-row hole through the land mask
+   at 67°N across Eurasia, which is how it was found.
+2. **Winding.** d3.contours always winds rings opposite to d3-geo (unreversed,
+   it paints the complement on 95% of land), so every ring is reversed. That is
+   exact; area-based guesses are unnecessary, and a per-ring one is wrong,
+   because rings that encircle the pole cannot be oriented by area.
+3. **Globe clip at 89.9°, not 90°.** At exactly 90° d3's circle clip mis-fills
+   when polygon geometry meets the horizon: up to 8% of land wrong in some
+   rotations (a dry arc across Siberia where the data reads 100%). 0% at 89.9°.
+4. **Half-cell gaps beside withheld cells.** Withheld cells now take their
+   neighbours' values for contouring only, so bands run under the hatch, which
+   has an opaque land-coloured ground. Never shown: the readout reads the true
+   state.
+5. **Readout outside the map.** Robinson and Equal Earth invert to finite
+   nonsense outside their outlines (latitudes past 1000°), which the lookup
+   wrapped into a real cell. The readout now requires an exact round trip.
+
+Not causes, though tested: antimeridian stitching (`d3.geoStitch`) and splitting
+the grid into longitude strips made no difference.
+
+**Palettes.** Precipitation brown (dry) to green (wet); temperature blue (cool)
+to rust (warm); grey midpoint. Every step sits between the land (OKLab L 0.26)
+and the darkest tier dot (L 0.57), so ringed marks stay on top. Each arm passes
+the ordinal checks (one hue, monotone, ΔL ≥ 0.06). The closest field colour to
+any mark is 12.9 ΔE, the cool pole against Watch; a first attempt put that pair
+at 7.0. Two costs, both measured and both deliberate:
+
+- Neighbouring bands are close (ΔE ≈ 7; protan ≈ 4.7). The lightness budget
+  between land and dots leaves room for a neutral plus three steps per arm and
+  no more. Mitigated by thin band edges and a numeric readout; the alternative
+  is two steps per arm.
+- No step reaches 2:1 contrast against the land, which would lift it into the
+  dots' range. "Near normal" and "withheld" therefore cannot be told apart by
+  colour (5.2 ΔE), so withheld cells are hatched rather than coloured.
+
+Breaks: precipitation 50/75/90/110/133/200% of normal; temperature
+±0.25/0.75/1.5 K. Against a 1991-2020 baseline the temperature field leans warm
+almost everywhere (grid median +0.87 K), which is the forecast, not a palette
+artefact.

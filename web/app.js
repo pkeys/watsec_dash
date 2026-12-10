@@ -331,13 +331,18 @@ function filteredCountries(){
 
 /* ---------------- map (D3 geographic projections) ---------------- */
 let WORLD=null, LAND=null, BORDERS=null, RIVERS=null, RIVER_LABELS=[], projection, geoPath, svg, gZoom;
-let gSphere, gGrat, gLand, gRivers, gBorders, gLabels, gDots, gDist, gCountryLabels;
+let gSphere, gGrat, gLand, gProg, gRivers, gBorders, gLabels, gDots, gDist, gCountryLabels;
+let landClipPath = null;
 let zoomBehavior, mapW=0, mapH=0, zoomK=1;
 let rotate=[-10,-12,0], baseScale=1;
 
 function makeProjection(name){
   if(name==='equalEarth') return d3.geoEqualEarth();
-  if(name==='globe') return d3.geoOrthographic().rotate(rotate).clipAngle(90);
+  // 89.9, not 90: at exactly 90 d3's circle clip hits a degenerate case when
+  // polygon geometry meets the horizon, and fills a band with its complement.
+  // Measured on the forecast field: up to 8% of land wrong in some rotations at
+  // 90, 0% in every tested rotation at 89.9. A tenth of a degree is invisible.
+  if(name==='globe') return d3.geoOrthographic().rotate(rotate).clipAngle(89.9);
   return d3.geoRobinson();           // from d3-geo-projection
 }
 
@@ -353,6 +358,17 @@ async function initMap(){
   gSphere = gZoom.append('path').attr('class','sphere');
   gGrat   = gZoom.append('path').attr('class','graticule');
   gLand   = gZoom.append('path').attr('class','land');
+  // Forecast field sits directly on the land and under everything the framework
+  // draws, so borders, disturbances and hotspot dots overlay it by construction.
+  const defs = svg.append('defs');
+  landClipPath = defs.append('clipPath').attr('id','landClip').append('path');
+  // Opaque: land-coloured ground under the stripes, so nothing beneath it
+  // (the field's bands run under withheld cells) shows through the gaps.
+  const hatch = defs.append('pattern').attr('id','progHatch').attr('patternUnits','userSpaceOnUse')
+      .attr('width',4).attr('height',4).attr('patternTransform','rotate(45)');
+  hatch.append('rect').attr('width',4).attr('height',4).attr('fill','#1a2336');
+  hatch.append('rect').attr('width',1).attr('height',4).attr('fill','#5d6b86');
+  gProg   = gZoom.append('g').attr('class','proglayer');
   gRivers = gZoom.append('path').attr('class','rivers');
   gBorders= gZoom.append('path').attr('class','borders');
   gLabels = gZoom.append('g').attr('class','riverlabels');
@@ -362,6 +378,7 @@ async function initMap(){
   setProjection(state.proj||'robinson');
   new ResizeObserver(()=>sizeMap()).observe(document.querySelector('#mapWrap'));
   wireMapControls();
+  initProg();
 }
 
 function sizeMap(){
@@ -436,6 +453,8 @@ function drawBase(){
   gSphere.attr('d', geoPath({type:'Sphere'}));
   gGrat.attr('d', geoPath(d3.geoGraticule10()));
   gLand.attr('d', geoPath(LAND));
+  if(landClipPath) landClipPath.attr('d', geoPath(LAND));
+  drawProg();
   gBorders.attr('d', BORDERS ? geoPath(BORDERS) : null);
   const showR = state.showRivers!==false;
   gRivers.attr('display', showR ? null : 'none')
@@ -614,9 +633,14 @@ function restyleForZoom(){
   gBorders.attr('stroke-width',0.5/k); gRivers.attr('stroke-width',0.6/k);
   drawRiverLabels(state.showRivers!==false);   // re-evaluate which river labels show at this zoom (sets its own font)
   const md=markDiv();
-  gDots.selectAll('circle').attr('r',c=>dotR(c.alert_score)/md).attr('stroke-width',0.8/md);
+  gDots.selectAll('circle').attr('r',c=>dotR(c.alert_score)/md)
+    .attr('stroke-width',c=>Math.max(0.42, dotR(c.alert_score)*0.21)/md);
   drawCountryLabels();                          // re-evaluate which country names show at this zoom (sets its own font)
-  gDist.selectAll('path').each(function(d){ const s=(d.alert_rank>=3?5.5:4.2)/md; const p=projection([d.lon,d.lat]); if(p) d3.select(this).attr('d',`M${p[0]},${p[1]-s} L${p[0]+s},${p[1]} L${p[0]},${p[1]+s} L${p[0]-s},${p[1]} Z`).attr('stroke-width',0.8/md); });
+  // Must use distPath, the same generator renderMap uses. This line used to
+  // hard-code a diamond and a flat ring, so the first zoom tick erased the
+  // drought/flood/cyclone shape encoding.
+  gDist.selectAll('path').each(function(d){ const s=(d.alert_rank>=3?5.5:4.2)/md; const p=projection([d.lon,d.lat]); if(p) d3.select(this).attr('d',distPath(d.type,p[0],p[1],s)).attr('stroke-width',1.0/md); });
+  if(gProg) gProg.selectAll('path.progband').attr('stroke-width',0.35/k);
 }
 /* ---- interaction: globe rotate + wheel scale + gentle auto-spin ---- */
 let spinTimer=null, lastSpin=0, interacting=false, resumeTimer=null;
@@ -672,6 +696,241 @@ function mapZoomBy(f){
     projection.scale(Math.max(baseScale*0.6, Math.min(baseScale*6, projection.scale()*f)));
     drawBase(); renderMap();
   } else { svg.transition().duration(200).call(zoomBehavior.scaleBy, f); }
+}
+
+/* ---------------- seasonal forecast layer (PROTOTYPE) ----------------
+   NMME multi-model seasonal forecast, painted UNDER the framework. Nothing here
+   touches scoring. Two renderings of the same values, same breaks and palette,
+   so they can be compared fairly:
+     choro -- each country filled from its area-weighted average (the queryable
+              table, /api/prognostic)
+     field -- the 1-degree grid contoured into bands (/api/prognostic/grid)
+   Palettes were designed and validated against this basemap: every step sits
+   between the land (L 0.26) and the darkest tier dot (L 0.57) so the ringed
+   marks stay on top; arms are single-hue with >=0.06 lightness steps; the
+   closest field colour to any mark is 12.9 dE. Neighbouring bands are close
+   (dE ~7), which is why bands carry thin edges and the readout gives numbers. */
+const PROG = {
+  prec: {
+    label: 'Precipitation', unit: '% of normal',
+    // breaks in log2(ratio): half and double are equal and opposite
+    breaks: [0.5, 0.75, 0.9, 1.1, 4/3, 2].map(r=>Math.log2(r)),
+    ticks: ['50','75','90','110','133','200'],
+    ends: ['Drier', 'Wetter'],
+    pal: ['#974700','#773e00','#583412','#2b2e32','#1f4829','#155e2e','#007531'],
+    fmt: v => `${Math.round(100*Math.pow(2,v))}% of normal`,
+  },
+  tref: {
+    label: 'Temperature', unit: 'K departure',
+    breaks: [-1.5, -0.75, -0.25, 0.25, 0.75, 1.5],
+    ticks: ['−1.5','−.75','−.25','+.25','+.75','+1.5'],
+    ends: ['Cooler', 'Warmer'],
+    pal: ['#4657af','#3b4988','#313b62','#2b2e32','#5c3020','#7d371d','#9f3d15'],
+    fmt: v => `${v>=0?'+':'−'}${Math.abs(v).toFixed(2)} K vs 1991–2020`,
+  },
+};
+const PROG_SOUTH_LIMIT = -60;     // Antarctica left unpainted: no country, and its
+                                  // polygons would run through the pole
+let PROG_TABLE = null, PROG_GRIDS = {}, PROG_COUNTRIES = null;
+function progBand(cfg, v){ let i=0; while(i<cfg.breaks.length && v>=cfg.breaks[i]) i++; return i; }
+
+function initProg(){
+  state.prog = state.prog || {mode:'off', v:'prec', win:null};
+  document.querySelectorAll('#progMode button').forEach(b=>b.onclick=()=>setProg({mode:b.dataset.mode}));
+  document.querySelectorAll('#progVar button').forEach(b=>b.onclick=()=>setProg({v:b.dataset.v}));
+  $('#progWin').onchange = e => setProg({win:e.target.value});
+  svg.on('mousemove.prog', progHover).on('mouseleave.prog', ()=>progReadout(null));
+}
+
+async function setProg(patch){
+  Object.assign(state.prog, patch);
+  const P = state.prog;
+  document.querySelectorAll('#progMode button').forEach(b=>b.classList.toggle('active', b.dataset.mode===P.mode));
+  document.querySelectorAll('#progVar button').forEach(b=>b.classList.toggle('active', b.dataset.v===P.v));
+  $('#progBody').hidden = P.mode==='off';
+  if(P.mode!=='off' && !PROG_TABLE){
+    try{
+      const r = await fetch('api/prognostic'); if(!r.ok) throw new Error(`HTTP ${r.status}`);
+      PROG_TABLE = await r.json();
+    }catch(e){ $('#progReadout').textContent = `Forecast table unavailable (${e.message})`; return; }
+    const any = Object.values(PROG_TABLE.data)[0];
+    const wins = Object.entries(any.windows).sort((a,b)=>a[1].lead-b[1].lead);
+    $('#progWin').innerHTML = wins.map(([code,w])=>
+      `<option value="${code}">${code} · lead ${w.lead}${PROG_TABLE._meta.tercile_windows.includes(code)?'':' (no tercile)'}</option>`).join('');
+    if(!P.win) P.win = wins.find(([c])=>c==='MAM') ? 'MAM' : wins[0][0];
+    $('#progWin').value = P.win;
+    const im = PROG_TABLE._meta.init;
+    $('#progFoot').innerHTML = `NMME multi-model mean, initialised ${im.slice(4)}/${im.slice(0,4)}; anomaly vs 1991–2020. `+
+      `Skill varies by region and season — see the <a href="https://weather.ou.edu/~kpegion/nmme/skill/plots/" target="_blank" rel="noopener">NMME skill maps</a>. `+
+      `Prototype: compare <b>Countries</b> (area averages, what the query uses) with <b>Field</b> (per-cell).`;
+  }
+  if(P.mode==='field' && P.win && !PROG_GRIDS[P.v+P.win]){
+    $('#progReadout').textContent = 'Loading field…';
+    try{
+      const r = await fetch(`api/prognostic/grid?var=${P.v}&win=${P.win}`); if(!r.ok) throw new Error(`HTTP ${r.status}`);
+      PROG_GRIDS[P.v+P.win] = decodeProgGrid(await r.json());
+    }catch(e){ $('#progReadout').textContent = `Forecast field unavailable (${e.message})`; return; }
+  }
+  renderProgLegend(); progReadout(null); drawProg();
+}
+
+function decodeProgGrid(g){
+  const m = g._meta, bin = atob(g.b64), n = bin.length, k = g.var==='prec' ? 40 : 20;
+  const vals = new Float64Array(n), withheld = new Float64Array(n), state_ = new Int8Array(n);
+  for(let i=0;i<n;i++){
+    let b = bin.charCodeAt(i); if(b>127) b -= 256;
+    const lat = m.lat_top - Math.floor(i/m.nlon)*m.dlat;
+    if(b===m.offland || lat < PROG_SOUTH_LIMIT){ vals[i] = -1e12; state_[i] = 0; }
+    else if(b===m.missing){ vals[i] = -1e12; withheld[i] = 1; state_[i] = 2; }
+    else { vals[i] = b/k; state_[i] = 1; }       // prec: log2 ratio, tref: K
+  }
+  // Contour input: withheld cells take their neighbours' values so bands run
+  // UNDER the hatch. Left at -1e12, every band edge next to a withheld cell
+  // snapped to the valid cell's centre and left a half-cell unpainted strip
+  // between band and hatch (~5% of the cells bordering the Sahara, Arabia and
+  // interior Australia). These filled values are never shown: the opaque hatch
+  // covers them and the readout reads the true state.
+  const cvals = Float64Array.from(vals), nl = m.nlon;
+  let todo = []; for(let i=0;i<n;i++) if(state_[i]===2) todo.push(i);
+  const filled = new Uint8Array(n); for(let i=0;i<n;i++) if(state_[i]===1) filled[i]=1;
+  for(let pass=0; pass<200 && todo.length; pass++){
+    const next=[], got=[];
+    for(const i of todo){
+      const r=Math.floor(i/nl), c=i%nl; let sum=0, cnt=0;
+      for(const [dr,dc] of [[-1,0],[1,0],[0,-1],[0,1]]){
+        const rr=r+dr; if(rr<0||rr>=m.nlat) continue;
+        const j = rr*nl + ((c+dc+nl)%nl);
+        if(filled[j]){ sum+=cvals[j]; cnt++; }
+      }
+      if(cnt){ got.push([i, sum/cnt]); } else next.push(i);
+    }
+    for(const [i,v] of got){ cvals[i]=v; filled[i]=1; }
+    if(!got.length) break;
+    todo = next;
+  }
+  return {m, v:g.var, vals, cvals, withheld, state:state_};
+}
+
+// d3.contours works in grid space; map to lon/lat, then fix winding. Cell (i,j)
+// spans [i,i+1] in contour space, so its centre is at i+0.5.
+function progToGeo(mp, m){
+  for(const poly of mp.coordinates)
+    for(const ring of poly){
+      for(const pt of ring){
+        pt[0] = Math.max(-180, Math.min(180, m.lon_left + (pt[0]-0.5)*m.dlon));
+        pt[1] = Math.max(-90,  Math.min(90,  m.lat_top  - (pt[1]-0.5)*m.dlat));
+      }
+      // d3.contours always winds rings opposite to d3-geo's convention
+      // (measured: unreversed output paints the complement on 95% of land), so
+      // reversing every ring is exact. An area heuristic is not needed and a
+      // per-ring one is wrong: rings that encircle the pole cannot be oriented
+      // by area.
+      ring.reverse();
+    }
+  return mp;
+}
+
+function progFieldGeo(G){
+  if(G.geo) return G.geo;                 // contour once per grid; reproject freely
+  const cfg = PROG[G.v], m = G.m;
+  const thr = [-1e11, ...cfg.breaks];
+  const gen = d3.contours().size([m.nlon, m.nlat]).thresholds(thr);
+  const bands = gen(Array.from(G.cvals)).map((mp,i)=>({i, geo: progToGeo(mp, m)}));
+  const held = progToGeo(d3.contours().size([m.nlon, m.nlat]).thresholds([0.5])(Array.from(G.withheld))[0], m);
+  return (G.geo = {bands, held});
+}
+
+function progCountryValue(iso){
+  const P = state.prog, rec = PROG_TABLE && PROG_TABLE.data[iso];
+  const w = rec && rec.windows[P.win] && rec.windows[P.win][P.v];
+  if(!w) return {kind:'none'};
+  if(P.v==='prec'){
+    if(w.pct_of_normal==null) return {kind: w.pct_suppressed ? 'held' : 'none', why: w.pct_suppressed, w};
+    return {kind:'val', v: Math.log2(w.pct_of_normal/100), w};
+  }
+  return {kind:'val', v: w.departure_k, w};
+}
+
+function drawProg(){
+  if(!gProg) return;
+  const P = state.prog || {mode:'off'};
+  if(P.mode==='off' || !PROG_TABLE || !geoPath){ gProg.selectAll('*').remove(); return; }
+  const cfg = PROG[P.v];
+  if(P.mode==='choro'){
+    gProg.attr('clip-path', null).selectAll('path.progband,path.proghatch').remove();
+    if(!PROG_COUNTRIES) PROG_COUNTRIES = topojson.feature(WORLD, WORLD.objects.countries).features;
+    const m49 = PROG_TABLE.m49_iso3;
+    gProg.selectAll('path.progctry').data(PROG_COUNTRIES)
+      .join('path').attr('class','progctry')
+      .attr('d', geoPath)
+      .each(function(f){
+        const iso = m49[String(f.id).padStart(3,'0')];
+        const cv = iso ? progCountryValue(iso) : {kind:'none'};
+        f.properties._iso = iso;
+        d3.select(this).attr('fill', cv.kind==='val' ? cfg.pal[progBand(cfg, cv.v)]
+                                    : cv.kind==='held' ? 'url(#progHatch)' : 'none');
+      });
+    return;
+  }
+  // field
+  gProg.selectAll('path.progctry').remove();
+  const G = PROG_GRIDS[P.v+P.win]; if(!G){ gProg.selectAll('*').remove(); return; }
+  const {bands, held} = progFieldGeo(G);
+  gProg.attr('clip-path','url(#landClip)');
+  gProg.selectAll('path.progband').data(bands, d=>d.i)
+    .join('path').attr('class','progband')
+    .attr('fill', d=>cfg.pal[d.i]).attr('stroke-width', 0.35/zoomK)
+    .attr('d', d=>geoPath(d.geo));
+  gProg.selectAll('path.proghatch').data(P.v==='prec' ? [held] : [])
+    .join('path').attr('class','proghatch').attr('fill','url(#progHatch)')
+    .attr('d', d=>geoPath(d));
+}
+
+function renderProgLegend(){
+  const P = state.prog, cfg = PROG[P.v];
+  $('#progLegend').innerHTML =
+    `<div class="bar">${cfg.pal.map(c=>`<span class="sw" style="background:${c}"></span>`).join('')}</div>`+
+    `<div class="ticks"><span></span>${cfg.ticks.map(t=>`<span>${t}</span>`).join('')}<span></span></div>`+
+    `<div class="ends"><span>${cfg.ends[0]}</span><span class="muted">${cfg.unit}</span><span>${cfg.ends[1]}</span></div>`+
+    (P.v==='prec' ? `<div class="withheld"><i></i>Dry season — % of normal withheld</div>` : '');
+}
+
+function progReadout(html){
+  const el = $('#progReadout'); if(!el) return;
+  el.innerHTML = html || '<span class="sub">Hover the map for a value</span>';
+}
+
+function progHover(e){
+  const P = state.prog; if(!P || P.mode==='off' || !PROG_TABLE) return;
+  const xy = d3.pointer(e, gZoom.node()), ll = projection.invert(xy);
+  // Robinson and Equal Earth invert to finite nonsense outside the map outline
+  // (latitudes past 1000 deg), which the grid lookup would wrap into a real
+  // cell and report as a forecast. Require an exact round trip.
+  const back = ll && projection(ll);
+  if(!ll || !isFinite(ll[0]) || !isFinite(ll[1]) || Math.abs(ll[0])>180 || Math.abs(ll[1])>90
+     || !back || Math.hypot(back[0]-xy[0], back[1]-xy[1]) > 0.5
+     || (state.proj==='globe' && d3.geoDistance(ll, [-rotate[0], -rotate[1]]) > Math.PI/2)){ progReadout(null); return; }
+  const cfg = PROG[P.v];
+  if(P.mode==='choro'){
+    const f = PROG_COUNTRIES && PROG_COUNTRIES.find(f=>d3.geoContains(f, ll));
+    if(!f){ progReadout(null); return; }
+    const iso = f.properties._iso, cv = iso ? progCountryValue(iso) : {kind:'none'};
+    const nm = (iso && PROG_TABLE.data[iso] && PROG_TABLE.data[iso].name) || f.properties.name || '—';
+    const w = cv.w || {};
+    const terc = w.tercile ? ` · tercile <b>${w.tercile}</b>${w.models_scored?` (${w['n_'+w.tercile]??''}/${w.models_scored})`:''}` : '';
+    progReadout(cv.kind==='val' ? `<b>${nm}</b>: ${cfg.fmt(cv.v)}<div class="sub">country average · ${w.model_agree}/${w.models_total} models agree on sign${terc}</div>`
+              : cv.kind==='held' ? `<b>${nm}</b>: withheld<div class="sub">${cv.why}</div>`
+              : `<b>${nm}</b>: no forecast value`);
+    return;
+  }
+  const G = PROG_GRIDS[P.v+P.win]; if(!G) return;
+  const m = G.m, col = Math.round(ll[0]-m.lon_left), row = Math.round(m.lat_top-ll[1]);
+  const i = row*m.nlon + ((col%(m.nlon-1))+(m.nlon-1))%(m.nlon-1);
+  const pos = `${Math.abs(ll[1]).toFixed(1)}°${ll[1]>=0?'N':'S'} ${Math.abs(ll[0]).toFixed(1)}°${ll[0]>=0?'E':'W'}`;
+  const st = G.state[i];
+  progReadout(st===1 ? `${cfg.fmt(G.vals[i])}<div class="sub">1° cell at ${pos}</div>`
+            : st===2 ? `Dry season — withheld<div class="sub">1° cell at ${pos}</div>`
+            : `<span class="sub">No value at ${pos}</span>`);
 }
 
 /* ---- tooltip ---- */

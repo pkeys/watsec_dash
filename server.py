@@ -1441,6 +1441,54 @@ def tier_for(alert_score, max_alert, completeness):
 
 _PAYLOAD_CACHE = {"data": None, "ts": 0}
 
+# ---------------------------------------------------------------------------
+# Prognostic layer (NMME seasonal forecast). NOT part of the susceptibility
+# score: nothing here is read by build_payload(). The files are build-time
+# products of tools/prognostic_precompute.py, committed to seed_cache/ and read
+# from there directly -- not via cache/, because seed_cache() never overwrites
+# an existing cache file, so a refreshed monthly forecast would be shadowed by
+# last month's copy. Re-read when the file changes, so a new month needs no
+# restart.
+# ---------------------------------------------------------------------------
+
+_PROG_MEMO = {}
+
+
+def _seed_json(name):
+    path = os.path.join(SEED_CACHE, name)
+    if not os.path.exists(path):
+        return None
+    mt = os.path.getmtime(path)
+    hit = _PROG_MEMO.get(name)
+    if hit and hit[0] == mt:
+        return hit[1]
+    with open(path, encoding="utf-8") as f:
+        obj = json.load(f)
+    _PROG_MEMO[name] = (mt, obj)
+    return obj
+
+
+def prognostic_table():
+    """Per-country forecast values, plus the M49 -> ISO3 map the client needs to
+    join them onto world-atlas geometry (whose ids are M49 codes)."""
+    t = _seed_json("prognostic.json")
+    if t is None:
+        return None
+    m = _seed_json("m49_iso3.json") or {}
+    return {"_meta": t["_meta"], "data": t["data"], "m49_iso3": m.get("map", {})}
+
+
+def prognostic_grid(var, win):
+    """One variable and lead window of the painted field (~87 KB). Served one at
+    a time so the 1.7 MB file is never shipped whole to a browser."""
+    g = _seed_json("prognostic_grid.json")
+    if g is None:
+        return None
+    b64 = g.get("fields", {}).get(var, {}).get(win)
+    if b64 is None:
+        return None
+    return {"_meta": g["_meta"], "var": var, "win": win, "b64": b64}
+
 
 def cached_payload(force=False):
     now = time.time()
@@ -1495,6 +1543,24 @@ class Handler(BaseHTTPRequestHandler):
                         self._send(200, f.read(), "application/json")
                 else:
                     self._send(502, {"error": "rivers geometry unavailable"})
+                return
+            if path == "/api/prognostic":
+                t = prognostic_table()
+                if t is None:
+                    self._send(404, {"error": "no prognostic table; run tools/prognostic_precompute.py"})
+                else:
+                    self._send(200, t)
+                return
+            if path == "/api/prognostic/grid":
+                from urllib.parse import parse_qs
+                q = parse_qs(self.path.partition("?")[2])
+                var = (q.get("var") or [""])[0]
+                win = (q.get("win") or [""])[0]
+                g = prognostic_grid(var, win)
+                if g is None:
+                    self._send(404, {"error": f"no grid for var={var!r} win={win!r}"})
+                else:
+                    self._send(200, g)
                 return
             # static
             rel = path.lstrip("/") or "index.html"

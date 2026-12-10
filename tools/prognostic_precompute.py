@@ -80,6 +80,42 @@ def window_code(first_month):
 # country masks on the 1-degree grid
 # --------------------------------------------------------------------------
 
+def unwrap_ring(r):
+    """Make a ring's longitudes continuous. world-atlas does NOT cut rings at the
+    antimeridian: Russia's ring runs through Chukotka with longitude jumping
+    from +180 to -180, which a flat even-odd test reads as an edge across the
+    whole map. Unwrapped, the ring spans e.g. 19..190 deg, and a point is tested
+    at lon, lon+360 and lon-360."""
+    r = np.array(r, dtype=float)
+    d = np.diff(r[:, 0])
+    r[1:, 0] -= 360.0 * np.cumsum(np.round(d / 360.0))
+    return r
+
+
+def ring_parity(r, px, py):
+    """Even-odd inside test for points (px, py) against one unwrapped ring,
+    trying the three 360-degree shifts. A ring spans < 360 deg, so at most one
+    shift can be inside."""
+    x1, y1 = r[:-1, 0], r[:-1, 1]; x2, y2 = r[1:, 0], r[1:, 1]
+    scalar = np.ndim(px) == 0
+    px = np.atleast_1d(np.asarray(px, float)).reshape(-1, 1)
+    py = np.atleast_1d(np.asarray(py, float)).reshape(-1, 1)
+    cr = (y1 > py) != (y2 > py)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        xi = (x2 - x1) * (py - y1) / (y2 - y1) + x1
+    out = np.zeros(px.shape[0], bool)
+    for sh in (0.0, 360.0, -360.0):
+        out |= (np.sum(cr & (px + sh < xi), axis=1) % 2).astype(bool)
+    return bool(out[0]) if scalar else out
+
+
+def in_lon_range(LON, lo, hi):
+    """LON within [lo, hi] for an unwrapped range, allowing the 360 shifts."""
+    return ((LON >= lo) & (LON <= hi)) | ((LON + 360 >= lo) & (LON + 360 <= hi)) \
+        | ((LON - 360 >= lo) & (LON - 360 <= hi))
+
+
+
 def build_masks(topo_path, m49_path, lat, lon):
     topo = json.load(open(topo_path))
     sx, sy = topo["transform"]["scale"]
@@ -96,7 +132,7 @@ def build_masks(topo_path, m49_path, lat, lon):
         for i in ix:
             a = arcs[~i][::-1] if i < 0 else arcs[i]
             p.extend(a[1:] if p else a)
-        return p
+        return unwrap_ring(p)
 
     LON, LAT = np.meshgrid(lon, lat)
     W = np.cos(np.deg2rad(LAT))
@@ -104,12 +140,7 @@ def build_masks(topo_path, m49_path, lat, lon):
     def inside(px, py, rings):
         c = False
         for k, r in enumerate(rings):
-            xs = np.array([p[0] for p in r]); ys = np.array([p[1] for p in r])
-            x1, y1, x2, y2 = xs[:-1], ys[:-1], xs[1:], ys[1:]
-            cr = (y1 > py) != (y2 > py)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                xi = (x2 - x1) * (py - y1) / (y2 - y1) + x1
-            if int(np.sum(cr & (px < xi))) % 2:
+            if bool(ring_parity(r, px, py)):
                 c = not c if k else True
             elif k == 0:
                 return False
@@ -125,17 +156,17 @@ def build_masks(topo_path, m49_path, lat, lon):
             continue
         polys = ([[ring(r) for r in g["arcs"]]] if g["type"] == "Polygon"
                  else [[ring(r) for r in p] for p in g["arcs"]])
-        pts = [p for po in polys for r in po for p in r]
-        xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
-        box = ((LON >= min(xs)) & (LON <= max(xs))
-               & (LAT >= min(ys)) & (LAT <= max(ys)))
+        pts = np.concatenate([r for po in polys for r in po])
+        xs, ys = pts[:, 0], pts[:, 1]
+        box = in_lon_range(LON, xs.min(), xs.max()) & (LAT >= ys.min()) & (LAT <= ys.max())
         mask = np.zeros(LON.shape, bool)
         for i, j in np.argwhere(box):
             if any(inside(LON[i, j], LAT[i, j], po) for po in polys):
                 mask[i, j] = True
         if not mask.any():        # smaller than a grid cell: nearest centre
+            cx = ((np.mean(xs) + 180) % 360) - 180
             mask[np.argmin(np.abs(lat - np.mean(ys))),
-                 np.argmin(np.abs(lon - np.mean(xs)))] = True
+                 np.argmin(np.abs(lon - cx))] = True
         out[iso] = {"name": (g.get("properties") or {}).get("name", "?"),
                     "mask": mask, "w": W[mask], "cells": int(mask.sum())}
     return out
@@ -211,6 +242,48 @@ def roll_to(lon_src, lon_dst, arr):
     return np.roll(arr, -shift, axis=-1)
 
 
+def ensemble_clim(a, models, var, fvar, lat, lon):
+    """Multi-model 1991-2020 monthly climatology on the forecast grid, as a
+    (12 init month, 12 lead, lat, lon) array, or None if no model loads.
+    Shared by the static and grid stages so the country table and the painted
+    field are built from the same climatology and cannot drift apart."""
+    stack = []
+    for mdl in models:
+        p = fetch(f"{BASE}/hindcasts_test/climatology/monthly/1991-2020/"
+                  f"{mdl}.{fvar}.clim.1991-2020.nc",
+                  f"{a.work}/clim_{mdl}_{fvar}.nc")
+        try:
+            with h5py.File(p) as f:
+                key = var if var in f else next(
+                    k for k in f if k not in ("lat", "lon", "lead", "month"))
+                raw = f[key][...]
+                lat_s, lon_s = f["lat"][...], f["lon"][...]
+                months, leads = f["month"][...], f["lead"][...]
+            # Roll the coordinate axis with the data, or the grid check
+            # inside regrid_to would validate against stale coordinates.
+            arr = roll_to(lon_s, lon, raw)
+            lon_r = roll_to(lon_s, lon, lon_s)
+            c = canonical_clim(arr, months, leads, lat_s, lon_r, lat, lon)
+            if c is None:
+                print(f"      skip {mdl}: grid {raw.shape[-2:]} cannot be "
+                      f"reconciled with {(len(lat), len(lon))}", file=sys.stderr)
+                continue
+            stack.append(c)
+            print(f"      {mdl}: {raw.shape} -> canonical, "
+                  f"months {sorted(int(m) for m in months)}, "
+                  f"leads 0-{int(max(leads))}", file=sys.stderr)
+        except Exception as e:
+            print(f"      skip {mdl}: {e}", file=sys.stderr)
+    if not stack:
+        return None
+    with np.errstate(invalid="ignore"):
+        C = np.nanmean(np.stack(stack), axis=0)
+    print(f"    ensemble climatology from {len(stack)} model(s); "
+          f"{int(np.isfinite(C).all(axis=(2,3)).sum())}/144 month-lead cells populated",
+          file=sys.stderr)
+    return C
+
+
 # --------------------------------------------------------------------------
 # stage: static
 # --------------------------------------------------------------------------
@@ -228,40 +301,9 @@ def stage_static(a):
     terc = {iso: {} for iso in masks}
     for var, fvar in VARS.items():
         print(f"  climatology: {var}", file=sys.stderr)
-        stack = []
-        for mdl in models:
-            p = fetch(f"{BASE}/hindcasts_test/climatology/monthly/1991-2020/"
-                      f"{mdl}.{fvar}.clim.1991-2020.nc",
-                      f"{a.work}/clim_{mdl}_{fvar}.nc")
-            try:
-                with h5py.File(p) as f:
-                    key = var if var in f else next(
-                        k for k in f if k not in ("lat", "lon", "lead", "month"))
-                    raw = f[key][...]
-                    lat_s, lon_s = f["lat"][...], f["lon"][...]
-                    months, leads = f["month"][...], f["lead"][...]
-                # Roll the coordinate axis with the data, or the grid check
-                # inside regrid_to would validate against stale coordinates.
-                arr = roll_to(lon_s, lon, raw)
-                lon_r = roll_to(lon_s, lon, lon_s)
-                c = canonical_clim(arr, months, leads, lat_s, lon_r, lat, lon)
-                if c is None:
-                    print(f"      skip {mdl}: grid {raw.shape[-2:]} cannot be "
-                          f"reconciled with {(len(lat), len(lon))}", file=sys.stderr)
-                    continue
-                stack.append(c)
-                print(f"      {mdl}: {raw.shape} -> canonical, "
-                      f"months {sorted(int(m) for m in months)}, "
-                      f"leads 0-{int(max(leads))}", file=sys.stderr)
-            except Exception as e:
-                print(f"      skip {mdl}: {e}", file=sys.stderr)
-        if not stack:
+        C = ensemble_clim(a, models, var, fvar, lat, lon)
+        if C is None:
             continue
-        with np.errstate(invalid="ignore"):
-            C = np.nanmean(np.stack(stack), axis=0)    # (12 month, 12 lead, lat, lon)
-        print(f"    ensemble climatology from {len(stack)} model(s); "
-              f"{int(np.isfinite(C).all(axis=(2,3)).sum())}/144 month-lead cells populated",
-              file=sys.stderr)
         for im in range(C.shape[0]):
             for li in range(C.shape[1] - 2):
                 w3 = np.nanmean(C[im, li:li+3], axis=0)
@@ -438,10 +480,155 @@ def stage_forecast(a):
           f"{len(data)} countries)", file=sys.stderr)
 
 
+# --------------------------------------------------------------------------
+# stage: grid  (the painted layer)
+# --------------------------------------------------------------------------
+
+# Wire encoding. One signed byte per cell keeps a window to ~87 KB of base64
+# while staying continuous, so the client can contour at any breaks it likes.
+#   prec: v = round(40 * log2(pct_of_normal / 100))   -> 1.7% steps, 1/9x..9x
+#         log scale because "half of normal" and "double" are equal and
+#         opposite departures; a linear percent would give wet extremes four
+#         times the room of dry ones.
+#   tref: v = round(20 * departure_K)                  -> 0.05 K steps, +-6.35 K
+GRID_MISSING = -128      # on land, value withheld (dry season / impossible total)
+GRID_OFFLAND = -127      # beyond the coastal margin: no value by design
+GRID_ENC = {"prec": 40.0, "tref": 20.0}
+LAND_MARGIN = 2          # cells of ocean kept around land so coastlines contour cleanly
+
+
+def land_mask(topo_path, lat, lon, margin):
+    """Cells inside the TopoJSON 'land' object, dilated by `margin` cells.
+
+    Restricting the field to land is not only cosmetic. d3-geo decides which
+    side of a ring is inside from its winding, and a field with no gaps (the
+    temperature anomaly has none) contours its lowest band into one polygon
+    covering the whole sphere, which is ambiguous and can paint as its own
+    complement. Land plus a margin is well under a hemisphere, so on the client
+    any polygon larger than a hemisphere is unambiguously a winding error and
+    can be flipped."""
+    topo = json.load(open(topo_path))
+    sx, sy = topo["transform"]["scale"]; tx, ty = topo["transform"]["translate"]
+    arcs = []
+    for arc in topo["arcs"]:
+        x = y = 0; pts = []
+        for dx, dy in arc:
+            x += dx; y += dy; pts.append((x * sx + tx, y * sy + ty))
+        arcs.append(pts)
+    def ring(ix):
+        out = []
+        for i in ix:
+            a = arcs[~i][::-1] if i < 0 else arcs[i]
+            out.extend(a[1:] if out else a)
+        return unwrap_ring(out)
+    geoms = topo["objects"]["land"]["geometries"]
+    rings = []
+    for g in geoms:
+        polys = [g["arcs"]] if g["type"] == "Polygon" else g["arcs"]
+        for po in polys:
+            rings.extend(ring(r) for r in po)
+    LON, LAT = np.meshgrid(lon, lat)
+    inside = np.zeros(LON.shape, bool)
+    for r in rings:                                   # even-odd over all rings
+        box = (in_lon_range(LON, r[:, 0].min(), r[:, 0].max())
+               & (LAT >= r[:, 1].min()) & (LAT <= r[:, 1].max()))
+        pi, pj = np.nonzero(box)
+        if not len(pi):
+            continue
+        odd = ring_parity(r, LON[pi, pj], LAT[pi, pj])
+        inside[pi[odd], pj[odd]] ^= True
+    m = inside.copy()
+    for _ in range(margin):                           # dilate, wrapping in longitude
+        d = m.copy()
+        d[1:] |= m[:-1]; d[:-1] |= m[1:]
+        d |= np.roll(m, 1, axis=1) | np.roll(m, -1, axis=1)
+        m = d
+    return inside, m
+
+
+def stage_grid(a):
+    """Per-cell fields for painting, one per variable and lead window.
+
+    Same masking rules as the country table: percent of normal is withheld
+    where the window's climatology is below PCT_CLIM_FLOOR or the implied total
+    is negative. Values differ from the country table by construction -- the
+    table is a ratio of country averages, the grid a ratio per cell -- so the
+    two renderings will not match exactly at borders, and should not be made
+    to."""
+    import base64
+    models = a.models.split(",")
+    im = int(a.init[4:6]) - 1
+    fields = {"prec": {}, "tref": {}}
+    windows = {}
+    lat = lon = None
+    keep = None
+    for var, fvar in VARS.items():
+        p = fetch(f"{BASE}/forecasts_test/data/{a.init}/seasonal/"
+                  f"NMME_fcst_{a.init}.anom.seas.{fvar}.emean.nc",
+                  f"{a.work}/fcst_{a.init}_{fvar}.nc")
+        with h5py.File(p) as f:
+            lat, lon = f["lat"][...], f["lon"][...]
+            labels = [s.decode() if isinstance(s, bytes) else s for s in f["season"][...]]
+            mme = f["MME"][...]
+        if keep is None:
+            land, keep = land_mask(a.topo, lat, lon, LAND_MARGIN)
+            print(f"  land cells {int(land.sum())}, with {LAND_MARGIN}-cell margin "
+                  f"{int(keep.sum())} of {keep.size}", file=sys.stderr)
+        Cm = None
+        if var == "prec":
+            C = ensemble_clim(a, models, var, fvar, lat, lon)
+            if C is None:
+                sys.exit("no climatology loaded; cannot form percent of normal")
+            Cm = C[im]                                   # (12 lead, lat, lon)
+        for li, lbl in enumerate(labels):
+            win = window_code(lbl)
+            windows[win] = {"label": lbl, "lead": li}
+            anom = mme[li].astype(float)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                if var == "prec":
+                    cl = np.nanmean(Cm[li:li+3], axis=0)
+                    tot = cl + anom
+                    pct = 100.0 * tot / cl
+                    bad = (~np.isfinite(pct)) | (cl < PCT_CLIM_FLOOR) | (tot < 0)
+                    v = GRID_ENC[var] * np.log2(np.where(bad, 1.0, np.maximum(pct, 1e-6)) / 100.0)
+                else:
+                    bad = ~np.isfinite(anom)
+                    v = GRID_ENC[var] * np.where(bad, 0.0, anom)
+            q = np.clip(np.rint(v), -126, 127).astype(np.int8)
+            q[bad] = GRID_MISSING
+            q[~keep] = GRID_OFFLAND
+            # North-first rows so grid y runs the same way as screen y, and the
+            # first column repeated at the end so the field closes across the
+            # antimeridian instead of leaving a half-cell seam at 180.
+            if lat[0] < lat[-1]:
+                q = q[::-1]
+            q = np.concatenate([q, q[:, :1]], axis=1)
+            fields[var][win] = base64.b64encode(q.tobytes()).decode("ascii")
+            print(f"    {var} {win}: {int((bad & keep).sum())} land cells withheld", file=sys.stderr)
+
+    out = {"_meta": {"init": a.init, "source": "NMME MME seasonal anomaly",
+                     "baseline": "1991-2020",
+                     "nlat": int(len(lat)), "nlon": int(len(lon)) + 1,
+                     "lat_top": float(max(lat[0], lat[-1])), "dlat": 1.0,
+                     "lon_left": float(lon[0]), "dlon": 1.0,
+                     "missing": GRID_MISSING, "offland": GRID_OFFLAND,
+                     "decode": {"prec": "pct_of_normal = 100 * 2**(v/40)",
+                                "tref": "departure_K = v/20"},
+                     "windows": windows,
+                     "note": ("Not part of the susceptibility score. Row 0 is the "
+                              "northernmost; the last column repeats the first. "
+                              "Cell values are a per-cell ratio and will differ "
+                              "from the country table, which is a ratio of "
+                              "country averages.")},
+           "fields": fields}
+    json.dump(out, open(a.out, "w"), separators=(",", ":"))
+    print(f"wrote {a.out} ({os.path.getsize(a.out)/1024:.0f} KB)", file=sys.stderr)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", choices=["static", "forecast"], required=True)
+    ap.add_argument("--stage", choices=["static", "forecast", "grid"], required=True)
     ap.add_argument("--init", required=True, help="initialisation YYYYMM, e.g. 202612")
     ap.add_argument("--topo", default="seed_cache/world-110m.json")
     ap.add_argument("--m49", default="seed_cache/m49_iso3.json")
@@ -452,4 +639,4 @@ if __name__ == "__main__":
     ap.add_argument("--models",
                     default="COLA-RSMAS-CCSM4,CanESM5,GEM5.2-NEMO,NCEP-CFSv2,NOAA-SFS")
     a = ap.parse_args()
-    (stage_static if a.stage == "static" else stage_forecast)(a)
+    {"static": stage_static, "forecast": stage_forecast, "grid": stage_grid}[a.stage](a)
