@@ -407,6 +407,25 @@ any mark is 11.7 ΔE (9.6 under simulated CVD); a first attempt put the cool pol
   dots' range. "Near normal" and "withheld" therefore cannot be told apart by
   colour (5.2 ΔE), so withheld cells are hatched rather than coloured.
 
+**Light theme (the default since 2026-12-10).** The figures above are for the
+dark theme. The light theme does not invert them. It has its own steps from the
+same hues, checked against its own surface (land #f4f3f0). The layering is the
+mirror image of dark: the field is kept *lighter* than every mark (field
+L ≥ 0.765, marks ≤ 0.69), so on a light map the field recedes and the white-ringed
+dots read on top. Measured:
+- mirror steps are ≥ 7.2 ΔE apart under protan, deutan and tritan;
+- neighbouring bands are ≈ 6.4 ΔE apart (protan 5.5);
+- the closest field colour to any mark is 6.7 ΔE under CVD, with the
+  lightness gap as the main separator;
+- "near normal" sits 3.0 ΔE from the land, so withheld cells stay hatched.
+
+The light tiers are re-chosen as a lightness ramp, watch (L 0.69) to critical
+(L 0.43): #55a4d8, #a28200, #b24600, #901344. Adjacent tiers are ≥ 8.2 ΔE apart
+under simulated deutan and protan and ≥ 9.8 under tritan. With normal vision
+they are ≥ 14.4 apart, against 13.2 for the dark tiers. The light disturbance
+hue is #773ac1, ≥ 20 ΔE from every tier under CVD. All of these live in
+`PAL` in `web/app.js` and in the CSS tokens.
+
 Breaks: precipitation 50/75/90/110/133/200% of normal; temperature
 ±0.25/0.75/1.5 K. Against a 1991-2020 baseline the temperature field leans warm
 almost everywhere (grid median +0.87 K), which is the forecast, not a palette

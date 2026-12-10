@@ -2,31 +2,81 @@
    Operationalises the Beames et al. (2025) "Pathways to Instability" framework.
    Renders the payload from /api/hotspots. Each displayed value links to its source. */
 
+// Tier colour lives in PAL (per theme), not here; tcol() reads the live theme.
 const TIERS = {
-  critical:   {label:'Critical', color:'#e23b56', rank:4},
-  high:       {label:'High',     color:'#f0742a', rank:3},
-  elevated:   {label:'Elevated', color:'#e0b341', rank:2},
-  watch:      {label:'Watch',    color:'#3b82a0', rank:1},
-  insufficient_data:{label:'Insufficient data', color:'#5a637a', rank:0},
-  unknown:    {label:'Unknown',  color:'#5a637a', rank:-1},
+  critical:   {label:'Critical', rank:4},
+  high:       {label:'High',     rank:3},
+  elevated:   {label:'Elevated', rank:2},
+  watch:      {label:'Watch',    rank:1},
+  insufficient_data:{label:'Insufficient data', rank:0},
+  unknown:    {label:'Unknown',  rank:-1},
 };
 // Disturbance type is NOMINAL -- drought, flood and cyclone have no order --
 // so it is encoded by SHAPE, not colour. Colour on this map is reserved for the
-// ordered things: tier (the dots' hue ramp) and, when the forecast layer lands,
-// the anomaly field. The old colours collided with that ramp anyway: drought
-// #e0a341 against tier "elevated" #e0b341 is a two-unit difference, and flood
-// #3fa7e0 sits next to tier "watch" #3b82a0. `color` is retained because the
-// panel badges still key off it; the map no longer uses it.
+// ordered things: tier (the dots' ramp) and the forecast anomaly field. Every
+// active disturbance shares one reserved hue (PAL[theme].distFill / --dist).
 const DTYPE = {
-  DR:{label:'Drought',          color:'#e0a341', shape:'triangle'},
-  FL:{label:'Flood',            color:'#3fa7e0', shape:'square'},
-  TC:{label:'Tropical cyclone', color:'#b06cf0', shape:'diamond'},
+  DR:{label:'Drought',          shape:'triangle'},
+  FL:{label:'Flood',            shape:'square'},
+  TC:{label:'Tropical cyclone', shape:'diamond'},
 };
-// One reserved hue for "active disturbance", outside the tier ramp
-// (teal->amber->orange->red) and outside a blue/brown anomaly field.
-const DOT_RING    = 'rgba(226,236,255,.78)';
-const DIST_FILL   = '#d95ff0';
-const DIST_STROKE = '#0a0e16';
+
+/* ---------------- themes ----------------
+   Every colour the JS paints, per theme. These mirror the CSS tokens in
+   styles.css and were chosen and checked against each theme's own surface;
+   light is NOT dark inverted. Light rules:
+   - Tiers are ordered by lightness (watch L.69 -> critical L.43), so order
+     survives without hue; adjacent tiers >= 8.2 dE under simulated protan and
+     deutan, >= 9.8 tritan (Machado 2009, OKLab x100).
+   - Forecast fields are kept LIGHTER than every mark (field L >= .77, marks
+     <= .69): on a light map the field recedes and the dots read on top, the
+     mirror image of the dark theme, where the field sits between dark land and
+     light dots. Same hues as dark (dry brown / wet blue, cool blue / warm rust),
+     so mirror steps stay >= 7.2 dE apart under CVD.
+   - Dot rings are the SURFACE colour (white), separating overlapping dots; the
+     hover ring is ink.
+   "Active disturbance" keeps one reserved hue, outside the tier ramp and the
+   fields, in both themes. */
+const PAL = {
+  dark: {
+    tiers: {critical:'#e23b56', high:'#f0742a', elevated:'#e0b341', watch:'#3b82a0',
+            insufficient_data:'#5a637a', unknown:'#5a637a'},
+    dotRing:'rgba(226,236,255,.78)', dotHover:'#ffffff',
+    distFill:'#d95ff0', distStroke:'#0a0e16',
+    stage: {systemic:'#7c9cff', disturbance:'#3fa7e0', direct:'#43c6b8',
+            secondary:'#e0b341', social:'#f0742a', actors:'#b06cf0', instability:'#e23b56'},
+    actor: {state_government:'#7c9cff', non_state_armed:'#e23b56', communal:'#f0742a', armed_other:'#b06cf0'},
+    // Wet arm is BLUE, not green. Brown/green is a red-green pair: with both
+    // arms at equal lightness (by design), deuteranopes saw dry and wet steps
+    // of the same magnitude only 3.3-4.6 dE apart -- "75%" and "133%" looked
+    // alike. Blue survives protan/deutan/tritan at >= 12.9 dE.
+    prec: ['#974700','#773e00','#583412','#2b2e32','#273d62','#2a4d87','#2c5dae'],
+    tref: ['#4657af','#3b4988','#313b62','#2b2e32','#5c3020','#7d371d','#9f3d15'],
+  },
+  light: {
+    tiers: {critical:'#901344', high:'#b24600', elevated:'#a28200', watch:'#55a4d8',
+            insufficient_data:'#9aa1ad', unknown:'#9aa1ad'},
+    dotRing:'rgba(255,255,255,.92)', dotHover:'#1b2230',
+    distFill:'#773ac1', distStroke:'#ffffff',
+    stage: {systemic:'#4e6fd8', disturbance:'#1f87c4', direct:'#138f84',
+            secondary:'#a27900', social:'#c25a17', actors:'#8a4bd0', instability:'#c22a48'},
+    actor: {state_government:'#4e6fd8', non_state_armed:'#c22a48', communal:'#c25a17', armed_other:'#8a4bd0'},
+    prec: ['#e8a164','#edba91','#f0d3bc','#e7eaee','#c6dbf7','#a3c9f9','#80b6fb'],
+    tref: ['#8fb1fc','#acc6fb','#cbd9f8','#e7eaee','#f5d0c3','#f4b59f','#f1997a'],
+  },
+};
+const THEME_KEY = 'headwaters-theme';
+let THEME = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+const themePal = () => PAL[THEME];
+const stageTint = k => themePal().stage[k];
+// Text on a coloured fill (tier pills): dark ink on light fills, white on dark,
+// whichever has the higher contrast, so one rule serves both themes' ramps.
+function inkOn(hex){
+  const c = hex.replace('#','').match(/../g).map(h=>{ const v=parseInt(h,16)/255;
+    return v<=0.04045 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); });
+  const Y = 0.2126*c[0]+0.7152*c[1]+0.0722*c[2];
+  return (Y+0.05)/0.05 >= 1.05/(Y+0.05) ? '#0a0e16' : '#ffffff';
+}
 
 // Shape generators, drawn around (x,y) at half-size s.
 function distPath(type, x, y, s){
@@ -36,10 +86,6 @@ function distPath(type, x, y, s){
                          return `M${x-q},${y-q} H${x+q} V${y+q} H${x-q} Z`; }
   return `M${x},${y-s} L${x+s},${y} L${x},${y+s} L${x-s},${y} Z`;   // diamond
 }
-const STAGE_TINT = {
-  systemic:'#7c9cff', disturbance:'#3fa7e0', direct:'#43c6b8',
-  secondary:'#e0b341', social:'#f0742a', actors:'#b06cf0', instability:'#e23b56',
-};
 
 let DATA = null;
 const state = { view:'map', minTier:'watch', region:'', activeOnly:false, dtypes:new Set(['DR','FL','TC']),
@@ -48,7 +94,7 @@ const state = { view:'map', minTier:'watch', region:'', activeOnly:false, dtypes
 const $ = s => document.querySelector(s);
 const el = (t,c,h)=>{const e=document.createElement(t);if(c)e.className=c;if(h!=null)e.innerHTML=h;return e;};
 const fmt = (v,d=1)=> v==null?'—':(+v).toLocaleString(undefined,{maximumFractionDigits:d});
-const tcol = t => (TIERS[t]||TIERS.unknown).color;
+const tcol = t => themePal().tiers[t] || themePal().tiers.unknown;
 
 async function boot(){
   // Wire tab navigation FIRST so the UI is never dead, even if data/map fail.
@@ -202,8 +248,8 @@ function showFatal(e){
       fetches the live World Bank &amp; GDACS data. It will <b>not</b> work if you open
       <code>web/index.html</code> directly as a file.</p>
       <p style="color:var(--muted);margin-top:12px">Start it from the project folder and open the served URL:</p>
-      <pre style="background:#0a0e16;border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:8px;
-        font-family:var(--mono);font-size:12.5px;color:#9fd0ff">python3 server.py
+      <pre style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:8px;
+        font-family:var(--mono);font-size:12.5px;color:var(--accent)">python3 server.py
 # then open  http://localhost:8765</pre>
       <p style="color:var(--dim);font-size:12px;margin-top:14px">Reported error: ${msg}</p>
     </div>`;
@@ -366,8 +412,8 @@ async function initMap(){
   // (the field's bands run under withheld cells) shows through the gaps.
   const hatch = defs.append('pattern').attr('id','progHatch').attr('patternUnits','userSpaceOnUse')
       .attr('width',4).attr('height',4).attr('patternTransform','rotate(45)');
-  hatch.append('rect').attr('width',4).attr('height',4).attr('fill','#1a2336');
-  hatch.append('rect').attr('width',1).attr('height',4).attr('fill','#5d6b86');
+  hatch.append('rect').attr('width',4).attr('height',4).attr('class','hatch-bg');
+  hatch.append('rect').attr('width',1).attr('height',4).attr('class','hatch-fg');
   gProg   = gZoom.append('g').attr('class','proglayer');
   gRivers = gZoom.append('path').attr('class','rivers');
   gBorders= gZoom.append('path').attr('class','borders');
@@ -508,7 +554,6 @@ function renderMap(){
       // A light ring, not the old near-black one. The dark stroke vanished
       // against the dark basemap and would vanish again under a forecast
       // wash; separating by LIGHTNESS holds over any hue underneath.
-      .attr('stroke', DOT_RING)
       .style('cursor','pointer')
       .on('mouseover',(e,c)=>{ pauseSpin(); highlightDot(c.iso3,true); showTip(e, `<b>${c.name}</b><br>${TIERS[c.tier].label} · alert ${fmt(c.alert_score)}`); })
       .on('mousemove',(e,c)=>moveTip(e))
@@ -531,7 +576,7 @@ function renderMap(){
           // fraction of the mark, and because dotR already tracks alert score
           // the highest-alert dots get the strongest ring for free.
           .attr('stroke-width', Math.max(0.42, dotR(c.alert_score)*0.21)/markDiv())
-          .attr('fill-opacity', 0.95);
+          .attr('fill-opacity', 0.95).attr('stroke', themePal().dotRing);
         node.transition().duration(280).attr('fill', tcol(c.tier));  // smooth tier change
       });
   renderDisturbancesD3(k);
@@ -585,7 +630,7 @@ function highlightDot(iso, on){
   node.raise()
     .transition().duration(120)
     .attr('r', (on?dotR(c.alert_score)*1.7:dotR(c.alert_score))/md)
-    .attr('stroke', on?'#fff':DOT_RING)
+    .attr('stroke', on?themePal().dotHover:themePal().dotRing)
     .attr('stroke-width', (on?1.6:0.8)/md);
 }
 
@@ -595,7 +640,6 @@ function renderDisturbancesD3(k){
   sel.exit().remove();
   sel.enter().append('path')
       .style('cursor','pointer')
-      .attr('stroke',DIST_STROKE)
       .on('mouseover',(e,d)=>showTip(e,`<span class="badge ${d.type}">${DTYPE[d.type].label}</span> <b>${d.alert}</b><br>${d.name}<br><span class="muted small">${d.severity||''}</span>`))
       .on('mousemove',(e)=>moveTip(e))
       .on('mouseout',hideTip)
@@ -608,7 +652,7 @@ function renderDisturbancesD3(k){
         d3.select(this)
           .attr('display', vis?null:'none')
           .attr('d', p?distPath(d.type, p[0], p[1], s):null)
-          .attr('fill', DIST_FILL).attr('fill-opacity',.95)
+          .attr('fill', themePal().distFill).attr('fill-opacity',.95).attr('stroke', themePal().distStroke)
           .attr('stroke-width',1.0/markDiv())
           .attr('class', d.alert_rank>=3?'pulse-dot':null);
       });
@@ -719,11 +763,7 @@ const PROG = {
     breaks: [0.5, 0.75, 0.9, 1.1, 4/3, 2].map(r=>Math.log2(r)),
     ticks: ['50','75','90','110','133','200'],
     ends: ['Drier', 'Wetter'],
-    // Wet arm is BLUE, not green. Brown/green is a red-green pair: with both
-    // arms at equal lightness (by design), deuteranopes saw dry and wet steps
-    // of the same magnitude only 3.3-4.6 dE apart -- "75%" and "133%" looked
-    // alike. Blue survives protan/deutan/tritan at >= 12.9 dE.
-    pal: ['#974700','#773e00','#583412','#2b2e32','#273d62','#2a4d87','#2c5dae'],
+    get pal(){ return themePal().prec; },   // per theme; see PAL
     fmt: v => `${Math.round(100*Math.pow(2,v))}% of normal`,
   },
   tref: {
@@ -731,7 +771,7 @@ const PROG = {
     breaks: [-1.5, -0.75, -0.25, 0.25, 0.75, 1.5],
     ticks: ['−1.5','−.75','−.25','+.25','+.75','+1.5'],
     ends: ['Cooler', 'Warmer'],
-    pal: ['#4657af','#3b4988','#313b62','#2b2e32','#5c3020','#7d371d','#9f3d15'],
+    get pal(){ return themePal().tref; },
     fmt: v => `${v>=0?'+':'−'}${Math.abs(v).toFixed(2)} K vs 1991–2020`,
   },
 };
@@ -980,13 +1020,13 @@ function renderFeeds(){
     const stages = DATA.framework_stages.filter(([k])=>c.stages[k]!=null);
     const bars = stages.map(([k,lab])=>{
       const v=c.stages[k];
-      return `<div class="mb" title="${lab}: ${fmt(v)}"><i style="height:${v}%;background:${STAGE_TINT[k]}"></i><span>${k.slice(0,4)}</span></div>`;
+      return `<div class="mb" title="${lab}: ${fmt(v)}"><i style="height:${v}%;background:${stageTint(k)}"></i><span>${k.slice(0,4)}</span></div>`;
     }).join('');
     const sparks = c.active_disturbances.map(d=>`<span class="badge ${d.type}" style="margin-left:4px">${d.alert} ${DTYPE[d.type].label}</span>`).join('');
     card.innerHTML = `<div class="ccard-top">
-        <span class="tierpill" style="background:${tcol(c.tier)}">${TIERS[c.tier].label}</span>
+        <span class="tierpill" style="background:${tcol(c.tier)};color:${inkOn(tcol(c.tier))}">${TIERS[c.tier].label}</span>
         <span class="cname">${c.name}</span><span class="creg">${c.region}</span></div>
-      <div class="muted small" style="margin-top:4px">Alert <b style="color:#fff">${fmt(c.alert_score)}</b>
+      <div class="muted small" style="margin-top:4px">Alert <b style="color:var(--ink)">${fmt(c.alert_score)}</b>
         · susceptibility ${fmt(c.susceptibility)} · data ${c.completeness}% ${sparks}</div>
       <div class="minibars">${bars}</div>`;
     card.onclick=()=>openCountry(c.iso3);
@@ -1006,7 +1046,7 @@ function renderDisturbanceFeed(){
         <span style="font-weight:600">${d.name}</span>
         <span class="alvl ${d.alert}">${d.alert}</span></div>
       <div class="muted small">${d.country||'—'} · ${(d.from||'').slice(0,10)} → ${(d.to||'').slice(0,10)}</div>
-      ${d.severity?`<div class="small" style="margin-top:6px;color:#cdd6e8">${d.severity}</div>`:''}
+      ${d.severity?`<div class="small" style="margin-top:6px;color:var(--ink-soft)">${d.severity}</div>`:''}
       <div class="small" style="margin-top:7px">
         ${ctry?`On <b>${ctry.name}</b> — standing susceptibility <b>${fmt(ctry.susceptibility)}</b> → <b style="color:${tcol(ctry.tier)}">${TIERS[ctry.tier].label}</b> alert. `:''}
         ${d.url?`<a href="${d.url}" target="_blank" rel="noopener">GDACS ↗</a>`:''}</div>`;
@@ -1025,10 +1065,10 @@ const TIER_NOTE = {
   watch:"Lower standing susceptibility on the current indicators. Routine monitoring.",
 };
 const ACTOR_CAT = {
-  state_government:{label:'State governments', color:'#7c9cff'},
-  non_state_armed:{label:'Non-state armed groups', color:'#e23b56'},
-  communal:{label:'Communal / identity militias', color:'#f0742a'},
-  armed_other:{label:'Other armed groups', color:'#b06cf0'},
+  state_government:{label:'State governments'},
+  non_state_armed:{label:'Non-state armed groups'},
+  communal:{label:'Communal / identity militias'},
+  armed_other:{label:'Other armed groups'},
 };
 function actorsBlock(c){
   const a = c.actors || {};
@@ -1042,7 +1082,7 @@ function actorsBlock(c){
       (${a.window}), classified into the framework's actor types. ${a.ucdp_actor_count} distinct actors in total.</div>`;
     Object.keys(ACTOR_CAT).filter(k=>groups[k]).forEach(k=>{
       const cat = ACTOR_CAT[k];
-      html += `<div class="actor-cat"><span class="actor-cat-h" style="color:${cat.color}">${cat.label}</span>`;
+      html += `<div class="actor-cat"><span class="actor-cat-h" style="color:${themePal().actor[k]}">${cat.label}</span>`;
       groups[k].forEach(x=>{
         html += `<div class="actor-row"><span class="actor-nm">${x.name}</span>
           <span class="actor-st">${x.events.toLocaleString()} events · ${x.deaths.toLocaleString()} deaths</span></div>`;
@@ -1073,7 +1113,7 @@ function actorsBlock(c){
 function stageSparkline(c){
   const bars = DATA.framework_stages.map(([k,label])=>{
     const v = c.stages[k];
-    const tint = STAGE_TINT[k]||'#888';
+    const tint = stageTint(k)||'#888';
     const h = v==null ? 0 : v;
     const lab = label.replace(/^\d+\.\s/,'');
     return `<div class="spark" title="${lab}: ${v==null?'no data':fmt(v)}">
@@ -1084,12 +1124,13 @@ function stageSparkline(c){
 }
 function openCountry(iso3){
   const c = DATA.countries.find(x=>x.iso3===iso3); if(!c) return;
+  state.openIso = iso3;
   const dr=$('#drawer'), inner=$('#drawerInner');
   const vh = TIER_NOTE[c.tier] || "Insufficient open data to place this country on the watch tiers.";
   let html = `<div class="dd-head">
     <button class="close" onclick="closeDrawer()">×</button>
     <div class="dd-title"><span class="cn">${c.name}</span>
-      <span class="dd-tier" style="background:${tcol(c.tier)}">${TIERS[c.tier].label}</span></div>
+      <span class="dd-tier" style="background:${tcol(c.tier)};color:${inkOn(tcol(c.tier))}">${TIERS[c.tier].label}</span></div>
     <div class="dd-meta">${c.region} · ${c.income} · ISO ${c.iso3}
       <span class="completeness">· data coverage ${c.completeness}%
         <i style="width:${c.completeness/2}px"></i></span></div>
@@ -1118,8 +1159,8 @@ function openCountry(iso3){
     const boost = state.useElection ? electionBoost(ev) : 0;
     html += `<div class="dd-body" style="padding-bottom:0">
       <h3 style="color:var(--accent);font-size:13px;margin:6px 0 2px">Upcoming election
-        ${ev.anticipation?`<span class="emerg-badge" style="background:#7c5cff">ELECTION WINDOW</span>`:''}</h3>
-      <div class="dist-item"><span class="badge" style="background:#7c5cff">VOTE</span>
+        ${ev.anticipation?`<span class="emerg-badge" style="background:var(--accent2);color:var(--on-accent2)">ELECTION WINDOW</span>`:''}</h3>
+      <div class="dist-item"><span class="badge" style="background:var(--accent2);color:var(--on-accent2)">VOTE</span>
         <span class="nm">${ev.label||ev.type} — ${ev.next_date} (${ev.days_until} days)</span>
         ${inWin?`<span class="alvl Orange">+${boost} alert</span>`:'<span class="alvl Green">beyond window</span>'}</div>
       <div class="muted small" style="margin:2px 0 4px">Flashpoint flag: a national election within
@@ -1154,7 +1195,7 @@ function openCountry(iso3){
     const gap = DATA.data_gaps.find(g=>g.stage===key);
     const inds = Object.entries(c.indicators).filter(([,v])=>v.stage===key);
     const hasData = inds.some(([,v])=>v.raw!=null);
-    const tint = STAGE_TINT[key];
+    const tint = stageTint(key);
     html += `<div class="stage ${(!hasData||score==null)?'gap':''}">
       <div class="stage-head" onclick="this.parentNode.classList.toggle('collapsed')">
         <span class="stage-caret">▾</span>
@@ -1181,7 +1222,7 @@ function openCountry(iso3){
     });
     if(key==='disturbance'){
       if(c.active_disturbances.length){
-        html += `<div class="ind"><div class="ibar"><b style="color:#ff7a90">LIVE</b></div><div class="imeta">
+        html += `<div class="ind"><div class="ibar"><b style="color:var(--crit-ink)">LIVE</b></div><div class="imeta">
           <div class="ilabel">Live disturbance overlay</div>
           <div class="ival">${c.active_disturbances.map(d=>`${d.alert} ${DTYPE[d.type].label}`).join(', ')}</div>
           <div class="src">source: <a href="https://www.gdacs.org" target="_blank" rel="noopener">GDACS ↗</a></div></div></div>`;
@@ -1218,12 +1259,32 @@ function openCountry(iso3){
   inner.innerHTML = html;
   dr.classList.add('on'); $('#scrim').classList.add('on');
 }
-function closeDrawer(){ $('#drawer').classList.remove('on'); $('#scrim').classList.remove('on'); }
+function closeDrawer(){ state.openIso = null; $('#drawer').classList.remove('on'); $('#scrim').classList.remove('on'); }
 $('#scrim').onclick = closeDrawer;
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDrawer();});
 
 /* ---------------- tabs ---------------- */
+/* Switch theme and repaint everything whose colour is set in JS (dots,
+   disturbances, legend, lists, forecast layer, drawer, methodology). CSS-token
+   colours follow the attribute on <html> by themselves. */
+function applyTheme(t, save=true){
+  THEME = t==='dark' ? 'dark' : 'light';
+  if(THEME==='dark') document.documentElement.dataset.theme='dark';
+  else delete document.documentElement.dataset.theme;
+  if(save){ try{ localStorage.setItem(THEME_KEY, THEME); }catch(e){} }
+  const b = $('#themeBtn');
+  if(b){ const next = THEME==='dark' ? 'light' : 'dark';
+    b.textContent = THEME==='dark' ? '☀' : '☾';
+    b.title = `Switch to ${next} theme`; b.setAttribute('aria-label', b.title); }
+  if(!DATA) return;
+  initLegend(); renderAll(); buildMethod();
+  if(state.prog){ renderProgLegend(); drawProg(); }
+  if(state.openIso && $('#drawer').classList.contains('on')) openCountry(state.openIso);
+}
+
 function wireTabs(){
+  applyTheme(THEME, false);
+  const tb = $('#themeBtn'); if(tb) tb.onclick = ()=>applyTheme(THEME==='dark' ? 'light' : 'dark');
   document.querySelectorAll('.tab[data-view]').forEach(t=>{
     t.onclick=()=>{
       document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
@@ -1239,7 +1300,7 @@ function wireTabs(){
 /* ---------------- methodology ---------------- */
 function buildMethod(){
   const stagesFlow = DATA.framework_stages.map(([k,l],i)=>
-    `<span class="fb" style="border-left:3px solid ${STAGE_TINT[k]||'#888'}">${l}</span>`+
+    `<span class="fb" style="border-left:3px solid ${stageTint(k)||'#888'}">${l}</span>`+
     (i<DATA.framework_stages.length-1?'<span class="ar">→</span>':'')).join('');
   const indRows = DATA.indicator_defs.map(d=>{
     const sl = DATA.framework_stages.find(([k])=>k===d.stage)[1];
@@ -1400,7 +1461,8 @@ function buildMethod(){
     sits. The two can differ: a single cell and a whole-country average are different quantities, and the
     readout gives both.</p>
     <p><b>Reading the colours.</b> Brown is drier, blue is wetter or cooler, rust is warmer, and grey is
-    near normal. Every colour is darker than the tier dots, so the framework always reads on top. The
+    near normal. The field is kept apart from the tier dots in lightness (lighter than every dot in
+    the light theme, darker in the dark theme), so the framework always reads on top. Each theme's
     palettes were checked under simulated colour-vision deficiency: dry and wet steps of equal magnitude
     remain distinguishable under protanopia, deuteranopia and tritanopia. Neighbouring bands are
     deliberately close in colour, so use the readout for exact values.</p>

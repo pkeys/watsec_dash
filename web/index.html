@@ -6,6 +6,11 @@
 <title>HEADWATERS — A Global Water–Conflict Susceptibility Watch</title>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" />
 <link rel="stylesheet" href="styles.css" />
+<script>
+  /* Apply the saved theme before first paint (no dark/light flash). Light is
+     the default; the toggle in the tab bar stores the choice. */
+  try{ if(localStorage.getItem('headwaters-theme')==='dark') document.documentElement.dataset.theme='dark'; }catch(e){}
+</script>
 </head>
 <body>
 <div id="app">
@@ -24,6 +29,7 @@
       <button class="tab" data-view="feed">Alert&nbsp;Feed</button>
       <button class="tab" data-view="method">Methodology&nbsp;&amp;&nbsp;Sources</button>
       <button class="tab help-tab" id="helpBtn" title="Show the guided tour">? Guide</button>
+      <button class="tab theme-tab" id="themeBtn" type="button" aria-label="Switch to dark theme" title="Switch to dark theme">☾</button>
     </nav>
   </header>
 
