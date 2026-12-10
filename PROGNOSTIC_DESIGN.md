@@ -240,3 +240,81 @@ Both verified end to end. Static 30 s, forecast 6 s, 164 countries.
 model, so tercile votes in any test output read n/1. A real run needs all five
 threshold-bearing models; the ~900 MB static download is a one-time cost that
 has not been incurred.
+
+---
+
+# Running it: four defects the data surfaced
+
+The tool ran against all five models. Every one of these would have produced
+plausible-looking numbers rather than an error, so each is recorded.
+
+### 1. The models do not share a grid, a lead count, or a calendar
+
+| model | shape (month, lead, lat, lon) | grid |
+|---|---|---|
+| CCSM4, CanESM5, GEM5.2-NEMO | (12, 12, 181, 360) | 1 deg |
+| NCEP-CFSv2 | (12, **10**, 181, 360) | 1 deg |
+| NOAA-SFS | (**4**, 12, **361, 720**) | **0.5 deg** |
+
+NOAA-SFS publishes half-degree and only four initialisation months (3, 4, 5,
+11); CFSv2 is two leads short. The first version stacked them positionally,
+which would have aligned CFSv2's lead 9 with another model's lead 9 meaning a
+different month, and NOAA-SFS's March with December. Each model is now placed
+into a canonical (12, 12, 181, 360) array **by its own month and lead
+coordinates**, NaN elsewhere, so a model that does not cover a window drops out
+of the ensemble mean arithmetically. Finer grids are subsampled, not
+interpolated: the half-degree axes contain the whole-degree axes exactly, so
+every target point is a published value. An irreconcilable grid drops the model
+with a message rather than being forced into shape.
+
+### 2. Thresholds come in two conventions, undeclared
+
+The worst of the four, because it was silent and looked like signal.
+
+| model | t33 | t66 | measures |
+|---|---|---|---|
+| CanESM5 | -0.211 | +0.240 | **anomaly** |
+| GEM5.2-NEMO | -0.150 | +0.127 | **anomaly** |
+| NCEP-CFSv2 | +1.035 | +2.956 | **total** |
+| NOAA-SFS | +2.912 | +4.213 | **total** |
+
+Nothing in the files says which. Comparing an anomaly of +0.119 against a
+rainfall *total* threshold of +2.912 made those two models vote "below" every
+time, whatever the forecast — so Ethiopia came out "below normal" on a forecast
+that was 116% of normal, with all six models agreeing it was wetter.
+
+A first fix guessed the convention per country and was unstable, flipping
+between neighbours. The convention is a property of the file, so it is now
+settled once per file from the global field: **a precipitation total can never
+be negative**, so any appreciable fraction of negative t33 proves anomalies.
+The test is unambiguous in practice -- 100% of grid negative versus 0% -- and
+the chosen basis is recorded per model in `threshold_basis` for audit.
+
+### 3. Ties were broken by dictionary order
+
+With four voters a 2-2 split is common: **169 of 820 classifications, 21%**.
+`max()` resolved those by insertion order, which is arbitrary and, once
+written out, indistinguishable from a real majority. Ties now report
+`tercile: "mixed"` with the counts intact, so a query for below-normal cannot
+match one.
+
+### 4. Percent of normal needs a floor
+
+Unchanged from the earlier note, but the count improved with a five-model
+climatology: 120 country-windows suppressed, down from 162.
+
+## Result
+
+164 countries, 820 tercile classifications: 293 above, 233 near, 125 below,
+169 mixed. 1520 percent-of-normal values spanning 24-316%, none negative.
+
+33 classifications still disagree with the sign of the MME anomaly. These are
+**not** errors: the MME averages six models while only four have thresholds, so
+the ensemble mean can legitimately lean one way while the voting majority leans
+the other. The vote counts are published so the disagreement is visible rather
+than hidden behind a single label.
+
+Spot check, December 2026, driest MAM outlooks with at least three of four
+models below normal: Philippines 45.5% of normal (4/4), Mexico 67.4% (4/4),
+Cambodia 77.2% (3/4), Thailand 78.2% (3/4), Vietnam 82.4% (3/4), Chile 88.6%
+(4/4).

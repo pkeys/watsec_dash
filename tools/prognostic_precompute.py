@@ -160,6 +160,49 @@ def fetch(url, dest):
     return dest
 
 
+def regrid_to(lat_src, lon_src, lat_dst, lon_dst, arr):
+    """NMME models are not all on the same grid. NOAA-SFS publishes 361x720
+    (half-degree) while the rest are 181x360. Subsample the finer grid onto the
+    coarse one rather than interpolating: the half-degree axes contain the whole
+    degree axes exactly, so every target point is a real value, not an average.
+    Returns None if the grids cannot be reconciled, so the model is dropped
+    rather than silently misaligned."""
+    if arr.shape[-2:] == (len(lat_dst), len(lon_dst)):
+        return arr
+    for sy in (2, 3, 4):
+        for sx in (2, 3, 4):
+            if arr.shape[-2] == (len(lat_dst) - 1) * sy + 1 and arr.shape[-1] == len(lon_dst) * sx:
+                sub = arr[..., ::sy, ::sx]
+                if (np.allclose(lat_src[::sy], lat_dst)
+                        and np.allclose(np.sort(((lon_src[::sx] + 180) % 360) - 180),
+                                        np.sort(((np.asarray(lon_dst) + 180) % 360) - 180))):
+                    return sub
+    return None
+
+
+def canonical_clim(data, months, leads, lat_s, lon_s, lat_d, lon_d):
+    """Place a model's climatology into a canonical (12 init month, 12 lead,
+    lat, lon) array by its OWN month/lead coordinates, NaN elsewhere.
+
+    Models differ in both axes: NCEP-CFSv2 carries 10 leads, not 12, and
+    NOAA-SFS only 4 initialisation months. Stacking positionally would silently
+    align lead 0 of one model with lead 0 of another that means a different
+    month, and would align December with March. Indexing by coordinate cannot
+    make that mistake; months a model does not carry stay NaN and drop out of
+    the ensemble mean for free."""
+    g = regrid_to(lat_s, lon_s, lat_d, lon_d, data)
+    if g is None:
+        return None
+    out = np.full((12, 12, len(lat_d), len(lon_d)), np.nan)
+    for i, m in enumerate(np.asarray(months).astype(int)):
+        if not 1 <= m <= 12:
+            continue
+        for j, l in enumerate(np.asarray(leads).astype(int)):
+            if 0 <= l <= 11:
+                out[m - 1, l] = g[i, j]
+    return out
+
+
 def roll_to(lon_src, lon_dst, arr):
     """Hindcast grids run 0..359; forecasts run -180..179. Align them."""
     if np.allclose(lon_src[:3], lon_dst[:3]):
@@ -192,14 +235,33 @@ def stage_static(a):
                       f"{a.work}/clim_{mdl}_{fvar}.nc")
             try:
                 with h5py.File(p) as f:
-                    key = var if var in f else next(k for k in f
-                                                    if k not in ("lat","lon","lead","month"))
-                    stack.append(roll_to(f["lon"][...], lon, f[key][...]))
+                    key = var if var in f else next(
+                        k for k in f if k not in ("lat", "lon", "lead", "month"))
+                    raw = f[key][...]
+                    lat_s, lon_s = f["lat"][...], f["lon"][...]
+                    months, leads = f["month"][...], f["lead"][...]
+                # Roll the coordinate axis with the data, or the grid check
+                # inside regrid_to would validate against stale coordinates.
+                arr = roll_to(lon_s, lon, raw)
+                lon_r = roll_to(lon_s, lon, lon_s)
+                c = canonical_clim(arr, months, leads, lat_s, lon_r, lat, lon)
+                if c is None:
+                    print(f"      skip {mdl}: grid {raw.shape[-2:]} cannot be "
+                          f"reconciled with {(len(lat), len(lon))}", file=sys.stderr)
+                    continue
+                stack.append(c)
+                print(f"      {mdl}: {raw.shape} -> canonical, "
+                      f"months {sorted(int(m) for m in months)}, "
+                      f"leads 0-{int(max(leads))}", file=sys.stderr)
             except Exception as e:
                 print(f"      skip {mdl}: {e}", file=sys.stderr)
         if not stack:
             continue
-        C = np.nanmean(np.stack(stack), axis=0)        # (init_month, lead, lat, lon)
+        with np.errstate(invalid="ignore"):
+            C = np.nanmean(np.stack(stack), axis=0)    # (12 month, 12 lead, lat, lon)
+        print(f"    ensemble climatology from {len(stack)} model(s); "
+              f"{int(np.isfinite(C).all(axis=(2,3)).sum())}/144 month-lead cells populated",
+              file=sys.stderr)
         for im in range(C.shape[0]):
             for li in range(C.shape[1] - 2):
                 w3 = np.nanmean(C[im, li:li+3], axis=0)
@@ -217,15 +279,36 @@ def stage_static(a):
                 try:
                     p = fetch(url, f"{a.work}/terc_{mdl}_{fvar}_{win}.nc")
                     with h5py.File(p) as f:
-                        lo = roll_to(f["lon"][...], lon, f["t33"][...])
-                        hi = roll_to(f["lon"][...], lon, f["t66"][...])
+                        lat_s, lon_s = f["lat"][...], f["lon"][...]
+                        t33, t66 = f["t33"][...], f["t66"][...]
                 except Exception:
                     continue                            # model has no threshold here
+                # Thresholds carry the same grid heterogeneity as the
+                # climatology: NOAA-SFS publishes half-degree. Regrid or drop.
+                lon_r = roll_to(lon_s, lon, lon_s)
+                lo = regrid_to(lat_s, lon_r, lat, lon, roll_to(lon_s, lon, t33))
+                hi = regrid_to(lat_s, lon_r, lat, lon, roll_to(lon_s, lon, t66))
+                if lo is None or hi is None:
+                    print(f"      skip {mdl} {win}: grid {t33.shape[-2:]}",
+                          file=sys.stderr)
+                    continue
+                # Models disagree on what the thresholds measure and no
+                # attribute declares it. Decide once per FILE from the global
+                # field, not per country: a precipitation TOTAL can never be
+                # negative, and an absolute temperature is never near zero, so
+                # an appreciable fraction of negative t33 proves the thresholds
+                # are on the anomaly. Deciding this per country made the answer
+                # flip between neighbours, which is how the error hid.
+                fin = np.isfinite(lo)
+                frac_neg = float((lo[fin] < 0).mean()) if fin.any() else 0.0
+                basis = "anomaly" if frac_neg > 0.05 else "total"
+                print(f"      {mdl} {var} {win}: t33<0 on {frac_neg:.0%} of grid"
+                      f" -> {basis} thresholds", file=sys.stderr)
                 for iso, m in masks.items():
                     l, h = avg(lo, m), avg(hi, m)
                     if l is None or h is None:
                         continue
-                    terc[iso].setdefault(var, {}).setdefault(win, {})[mdl] = [l, h]
+                    terc[iso].setdefault(var, {}).setdefault(win, {})[mdl] = [l, h, basis]
 
     out = {"_meta": {"baseline": "1991-2020", "models": models,
                      "tercile_windows": TERCILE_WINDOWS,
@@ -300,16 +383,43 @@ def stage_forecast(a):
                 th = static["terciles"].get(iso, {}).get(var, {}).get(win, {})
                 if th:
                     votes = {"below": 0, "near": 0, "above": 0}
-                    for mdl, (lo, hi) in th.items():
+                    conv = {}
+                    for mdl, thr in th.items():
+                        lo, hi = thr[0], thr[1]
+                        kind = thr[2] if len(thr) > 2 else "anomaly"
                         mv = avg(per_model[mdl][li], m) if mdl in per_model else None
                         if mv is None:
                             continue
-                        votes["below" if mv < lo else "above" if mv > hi else "near"] += 1
+                        # CanESM5 and GEM5.2-NEMO publish thresholds on the
+                        # ANOMALY; NCEP-CFSv2 and NOAA-SFS publish them on the
+                        # TOTAL. Comparing an anomaly against a total threshold
+                        # makes a model vote "below" every time regardless of
+                        # the forecast -- silent, and indistinguishable from
+                        # signal. The basis was settled per file in the static
+                        # stage; here we just honour it.
+                        if kind == "total":
+                            if cl is None:
+                                continue          # cannot form a total
+                            value = mv + cl
+                        else:
+                            value = mv
+                        conv[mdl] = kind
+                        votes["below" if value < lo else
+                              "above" if value > hi else "near"] += 1
                     n = sum(votes.values())
                     if n:
+                        # With only four voters a 2-2 split is common (21% of
+                        # classifications). max() would break it by dict order,
+                        # which is arbitrary and indistinguishable from a real
+                        # majority once written out. Report "mixed" instead and
+                        # leave the counts visible; a query for below-normal
+                        # should not match a tie.
+                        top = max(votes.values())
+                        winners = [k for k, v in votes.items() if v == top]
                         entry.update(n_below=votes["below"], n_near=votes["near"],
                                      n_above=votes["above"], models_scored=n,
-                                     tercile=max(votes, key=votes.get))
+                                     threshold_basis=conv,
+                                     tercile=winners[0] if len(winners) == 1 else "mixed")
                     else:
                         entry["tercile"] = None
                 else:
