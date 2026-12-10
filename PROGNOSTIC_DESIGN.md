@@ -385,12 +385,19 @@ problems, one of them in data that had already been committed.
 Not causes, though tested: antimeridian stitching (`d3.geoStitch`) and splitting
 the grid into longitude strips made no difference.
 
-**Palettes.** Precipitation brown (dry) to green (wet); temperature blue (cool)
-to rust (warm); grey midpoint. Every step sits between the land (OKLab L 0.26)
+**Palettes.** Precipitation brown (dry) to blue (wet); temperature blue (cool)
+to rust (warm); grey midpoint. The wet arm was first green, and failed for
+colour-blind readers: both arms share lightness by design, so a dry and a wet
+step of equal magnitude differ only in hue, and brown/green is a red-green
+pair. Under simulated deuteranopia they were 3.3-4.6 dE apart ("75%" and
+"133%" alike); with blue they are >= 12.9 dE under protan, deutan and tritan.
+Temperature (blue/rust) was already >= 11 dE. Wetter and cooler now share blue
+and drier and warmer share warm tones, which is the usual convention; the
+variable toggle and legend say which is shown. Every step sits between the land (OKLab L 0.26)
 and the darkest tier dot (L 0.57), so ringed marks stay on top. Each arm passes
 the ordinal checks (one hue, monotone, ΔL ≥ 0.06). The closest field colour to
-any mark is 12.9 ΔE, the cool pole against Watch; a first attempt put that pair
-at 7.0. Two costs, both measured and both deliberate:
+any mark is 11.7 ΔE (9.6 under simulated CVD); a first attempt put the cool pole
+7.0 from Watch. Two costs, both measured and both deliberate:
 
 - Neighbouring bands are close (ΔE ≈ 7; protan ≈ 4.7). The lightness budget
   between land and dots leaves room for a neutral plus three steps per arm and

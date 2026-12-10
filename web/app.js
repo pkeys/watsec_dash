@@ -707,9 +707,11 @@ function mapZoomBy(f){
      field -- the 1-degree grid contoured into bands (/api/prognostic/grid)
    Palettes were designed and validated against this basemap: every step sits
    between the land (L 0.26) and the darkest tier dot (L 0.57) so the ringed
-   marks stay on top; arms are single-hue with >=0.06 lightness steps; the
-   closest field colour to any mark is 12.9 dE. Neighbouring bands are close
-   (dE ~7), which is why bands carry thin edges and the readout gives numbers. */
+   marks stay on top; arms are single-hue with >=0.06 lightness steps; dry/wet
+   and cool/warm steps of equal magnitude stay >= 11 dE apart under simulated
+   protan, deutan and tritan vision; the closest field colour to any mark is
+   11.7 dE. Neighbouring bands are close (dE ~7), which is why bands carry thin
+   edges and the readout gives numbers. */
 const PROG = {
   prec: {
     label: 'Precipitation', unit: '% of normal',
@@ -717,7 +719,11 @@ const PROG = {
     breaks: [0.5, 0.75, 0.9, 1.1, 4/3, 2].map(r=>Math.log2(r)),
     ticks: ['50','75','90','110','133','200'],
     ends: ['Drier', 'Wetter'],
-    pal: ['#974700','#773e00','#583412','#2b2e32','#1f4829','#155e2e','#007531'],
+    // Wet arm is BLUE, not green. Brown/green is a red-green pair: with both
+    // arms at equal lightness (by design), deuteranopes saw dry and wet steps
+    // of the same magnitude only 3.3-4.6 dE apart -- "75%" and "133%" looked
+    // alike. Blue survives protan/deutan/tritan at >= 12.9 dE.
+    pal: ['#974700','#773e00','#583412','#2b2e32','#273d62','#2a4d87','#2c5dae'],
     fmt: v => `${Math.round(100*Math.pow(2,v))}% of normal`,
   },
   tref: {
@@ -1354,6 +1360,61 @@ function buildMethod(){
     Disabled streams are greyed in each drill-down and excluded from the average. This is a transparency tool:
     the composite is a modelling choice, and the panel lets you see exactly how each choice moves the result.</p>
 
+    <h2>Seasonal forecast layer (prototype)</h2>
+    <div class="callout"><b>Not part of the score.</b> The forecast is a map layer painted
+    <i>beneath</i> the framework. It changes no susceptibility value, alert, tier or watch-list
+    position, and turning it on or off changes nothing else on the page. It is context: a way to see
+    whether the coming season looks drier, wetter, warmer or cooler than normal where susceptibility
+    is already high.</div>
+    <p><b>Why a layer, not a stage.</b> Beames et&nbsp;al. describe the pathway from a disturbance that
+    has happened. A seasonal forecast is something else: an outlook on whether a stage-2 disturbance
+    becomes more or less likely in the coming months. Adding it to the score would mean weighting
+    forecasts whose skill varies by region and season, and would turn a susceptibility read-out into a
+    forecast, which the framework's authors caution against. So it is shown alongside the score and
+    never combined with it.</p>
+    <p><b>Source.</b> The <b>North American Multi-Model Ensemble</b> (NMME; Kirtman et&nbsp;al. 2014)
+    multi-model mean seasonal anomaly, from the latest monthly initialisation (stated in the panel).
+    Each of the ten lead windows is a three-month season labelled by its months (MAM = March to May).
+    Anomalies are relative to the models' own <b>1991–2020</b> hindcast climatology.</p>
+    <p><b>What is shown.</b></p>
+    <ul>
+      <li><b>Precipitation as percent of normal</b>, since a raw anomaly cannot be compared across
+        climates (−0.5&nbsp;mm/day is severe in the Sahel and noise in Indonesia). Bands break at
+        50, 75, 90, 110, 133 and 200%, symmetric on a log scale so that half and double count as equal
+        and opposite. Where normal rainfall for the season is below 0.25&nbsp;mm/day there is no rainy
+        season to compare against and the ratio would explode (one desert cell reached 7,868%), so those
+        places are <b>hatched as withheld</b>, not coloured.</li>
+      <li><b>Temperature as departure in kelvin</b> (bands at ±0.25, 0.75 and 1.5&nbsp;K). Against a
+        1991–2020 baseline nearly every land area currently forecasts warm; that reflects the forecast,
+        not a palette artefact.</li>
+      <li><b>Tercile category</b> (below / near / above normal) and <b>model agreement</b>, shown in the
+        readout when hovering over a country. Each model is classified against its <i>own</i> hindcast
+        tercile thresholds and the result is a vote. Thresholds exist for six of the windows (AMJ, ASO,
+        JJA, MAM, MJJ, NDJ); other windows report no tercile rather than a guess. With four or five voters,
+        ties are common and are reported as <b>mixed</b>, never broken arbitrarily.</li>
+    </ul>
+    <p><b>Two renderings.</b> <b>Countries</b> fills each country with its area-weighted average. These
+    are the same values used in the readout and in any query, such as <i>“Elevated-or-above countries
+    where MAM rainfall is forecast below normal with at least five of six models agreeing.”</i>
+    <b>Field</b> paints the 1° forecast grid itself, so it shows where <i>within</i> a country the signal
+    sits. The two can differ: a single cell and a whole-country average are different quantities, and the
+    readout gives both.</p>
+    <p><b>Reading the colours.</b> Brown is drier, blue is wetter or cooler, rust is warmer, and grey is
+    near normal. Every colour is darker than the tier dots, so the framework always reads on top. The
+    palettes were checked under simulated colour-vision deficiency: dry and wet steps of equal magnitude
+    remain distinguishable under protanopia, deuteranopia and tritanopia. Neighbouring bands are
+    deliberately close in colour, so use the readout for exact values.</p>
+    <p><b>Skill.</b> Seasonal forecast skill is uneven. It is generally higher in the tropics and during
+    strong El Niño or La Niña years, and lower in mid-latitude precipitation. Check the
+    <a href="https://weather.ou.edu/~kpegion/nmme/skill/plots/" target="_blank" rel="noopener">NMME
+    skill maps ↗</a> for the region and season before relying on a signal. Skill is shown for reference,
+    not used to weight anything.</p>
+    <p class="muted small"><b>Pipeline.</b> NMME files are netCDF, which the dependency-free server
+    cannot read. An offline tool (<code>tools/prognostic_precompute.py</code>) downloads one
+    initialisation each month, aligns the models (their grids, lead counts and calendars differ), builds
+    country averages and the painted grid, and writes small JSON files that the server serves as they
+    are.</p>
+
     <h2>Data gaps</h2>
     <p>Remaining framework categories without an open, no-key, global quantitative dataset are not estimated.
     They appear, explicitly flagged, in country drill-downs, with the source that could be connected to
@@ -1374,6 +1435,9 @@ function buildMethod(){
         resolve below the national border.</li>
       <li>The susceptibility index is an equal-weighted composite, not a calibrated risk model.</li>
       <li>World Bank indicators carry their own latency; the “year” shown is the latest non-empty value per country.</li>
+      <li>The seasonal forecast layer is a prototype. It is updated by hand each month, it is a
+        multi-model mean (individual model spread is reduced to an agreement count), and its 1° grid does
+        not resolve small countries or islands. Antarctica is not painted.</li>
     </ul>
 
     <footer class="cite">
@@ -1381,7 +1445,7 @@ function buildMethod(){
       Schmeier S, Wolf AT, Gremillion M (2025). <i>Pathways to instability: A synthetic framework to parse
       connections between water and conflict.</i> Environment and Security.
       <a href="https://doi.org/10.1177/27538796251340790" target="_blank" rel="noopener">doi:10.1177/27538796251340790 ↗</a><br><br>
-      Built for the Global Water Security Center. Data: World Bank Open Data (CC BY 4.0) · GDACS (JRC).
+      Built for the Global Water Security Center. Data: World Bank Open Data (CC BY 4.0) · GDACS (JRC) · NMME seasonal forecasts (NOAA; Kirtman et&nbsp;al. 2014, <i>BAMS</i> 95:585–601).
     </footer>`;
 }
 
@@ -1406,6 +1470,8 @@ const TOUR_STEPS = [
     body:'Narrow the view by tier, region, or to only countries with an active water disturbance — and filter by disturbance type (drought, flood, cyclone).' },
   { sel:'#hotlist', title:'Top watch-list',
     body:'The current highest-alert countries, ranked. Click any entry to open its detailed pathway breakdown across the framework’s seven categories.' },
+  { sel:'#progPanel', title:'Seasonal forecast layer',
+    body:'The one forecast on the page, kept <b>separate from the score</b>: NMME seasonal outlooks for rainfall (% of normal) and temperature, painted <i>under</i> the dots so the framework stays on top. Choose <b>Countries</b> (national averages) or <b>Field</b> (the 1° grid), a variable and a season, then hover for exact values, model agreement and the tercile vote. Hatching marks dry seasons where % of normal is not meaningful.' },
   { sel:'.tabs', title:'Feed, methods & sources',
     body:'The <b>Alert Feed</b> lists live disturbances and emerging signals. <b>Methodology &amp; Sources</b> documents every indicator, how the score is built, and traces each figure back to its open data origin. Re-open this tour anytime with <b>? Guide</b>.' },
 ];
