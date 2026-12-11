@@ -413,3 +413,7 @@ footer.cite{margin-top:34px;padding-top:16px;border-top:1px solid var(--line);co
 .spei-key i{ display:inline-block; width:14px; height:1.2px; }
 /* a state bar is not a score bar: dashed outline marks it as "beside the score" */
 .spark-state .spark-bar, .minibars .mb-state{ outline:1px dashed var(--line); outline-offset:-1px; }
+/* stage 7 cell in the stage strip: an outcome, not a score bar */
+.spark-outcome .spark-bar{ background:repeating-linear-gradient(45deg,var(--panel2) 0 3px,var(--line) 3px 4px); }
+/* stage 2 header: the GDACS alert badge sits right, beside the SPEI state */
+.stage-head .alvl + .stage-score{ margin-left:0; }

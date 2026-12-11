@@ -1135,7 +1135,10 @@ function stageSparkline(c){
     const tint = stageTint(k)||'#888';
     const h = v==null ? 0 : v;
     const lab = label.replace(/^\d+\.\s/,'');
-    return `<div class="spark${st?' spark-state':''}" title="${lab}: ${v==null?'no data':fmt(v)}${st?' (disturbance state: % of land severely dry or wet; not in the score)':''}">
+    const ob = k==='instability' ? c.observed_instability : null;
+    const tip = ob ? `${lab}: observed outcome, not scored: ${(ob.latest_deaths||0).toLocaleString()} deaths in ${ob.latest_year} (last recorded year)`
+      : `${lab}: ${v==null?'no data':fmt(v)}${st?' (disturbance state: % of land severely dry or wet; not in the score)':''}`;
+    return `<div class="spark${st?' spark-state':''}${ob?' spark-outcome':''}" title="${tip}">
       <div class="spark-bar"><i style="height:${h}%;background:${tint}"></i></div>
       <span class="spark-k">${k.slice(0,4)}</span></div>`;
   }).join('');
@@ -1213,14 +1216,18 @@ function openCountry(iso3){
     const {v:score, state:isState} = stageShown(c,key);
     const gap = DATA.data_gaps.find(g=>g.stage===key);
     const inds = Object.entries(c.indicators).filter(([,v])=>v.stage===key);
-    const hasData = inds.some(([,v])=>v.raw!=null) || (key==='disturbance' && !!c.disturbance_state);
+    const hasData = inds.some(([,v])=>v.raw!=null) || (key==='disturbance' && !!c.disturbance_state)
+      || (key==='instability' && !!c.observed_instability);
     const tint = stageTint(key);
-    html += `<div class="stage ${(!hasData||score==null)?'gap':''}">
+    html += `<div class="stage ${(!hasData||(score==null && key!=='instability'))?'gap':''}">
       <div class="stage-head" onclick="this.parentNode.classList.toggle('collapsed')">
         <span class="stage-caret">▾</span>
         <span class="stage-num" style="color:${tint}">${i+1}</span>
         <span class="stage-title">${label.replace(/^\d+\.\s/,'')}</span>
-        ${score!=null?`<span class="stage-score" style="color:${tint}">${isState?`<span class="tag" style="margin-right:6px;font-weight:500">state · not in score</span>${fmt(score,0)}%`:fmt(score)}</span>`:'<span class="stage-score" style="color:var(--dim);font-size:11px">no quantitative stream</span>'}</div>
+        ${key==='disturbance' ? distHeaderBoost(c) : ''}
+        ${score!=null?`<span class="stage-score" style="color:${tint}">${isState?`<span class="tag" style="margin-right:6px;font-weight:500">observed · shown only</span>${fmt(score,0)}%`:fmt(score)}</span>`
+          : (key==='instability' && c.observed_instability) ? outcomeHeader(c.observed_instability, tint)
+          : '<span class="stage-score" style="color:var(--dim);font-size:11px">no quantitative stream</span>'}</div>
       <div class="stage-body">`;
     if(score!=null) html += `<div class="sbar"><i style="width:${score}%;background:${tint}"></i></div>`;
     inds.forEach(([code,v])=>{
@@ -1243,13 +1250,15 @@ function openCountry(iso3){
       html += speiBlock(c, tint);
       if(c.active_disturbances.length){
         html += `<div class="ind"><div class="ibar"><b style="color:var(--crit-ink)">LIVE</b></div><div class="imeta">
-          <div class="ilabel">Live disturbance overlay</div>
+          <div class="ilabel">Live disturbance (GDACS) <span class="tag">raises the alert</span></div>
           <div class="ival">${c.active_disturbances.map(d=>`${d.alert} ${DTYPE[d.type].label}`).join(', ')}</div>
+          <div class="irat">${GDACS_ROLE}</div>
           <div class="src">source: <a href="https://www.gdacs.org" target="_blank" rel="noopener">GDACS ↗</a></div></div></div>`;
       }else{
         html += `<div class="ind"><div class="ibar"><b style="color:var(--dim)">—</b></div><div class="imeta">
-          <div class="ilabel">Live disturbance overlay</div>
+          <div class="ilabel">Live disturbance (GDACS) <span class="tag">raises the alert</span></div>
           <div class="ival" style="color:var(--dim)">No active GDACS drought / flood / cyclone on this country right now.</div>
+          <div class="irat">${GDACS_ROLE}</div>
           <div class="src">source: <a href="https://www.gdacs.org" target="_blank" rel="noopener">GDACS ↗</a></div></div></div>`;
       }
     }
@@ -1257,9 +1266,9 @@ function openCountry(iso3){
       const ob = c.observed_instability;
       if(ob){
         html += `<div class="ind"><div class="ibar"><b style="color:var(--dim)">obs.</b></div><div class="imeta">
-          <div class="ilabel">Observed instability — context only, not scored</div>
+          <div class="ilabel">Observed instability · last recorded year ${ob.latest_year} <span class="tag">outcome · not in score</span></div>
           <div class="ival">${(ob.latest_deaths||0).toLocaleString()} deaths in ${ob.latest_events||0} organised-violence events (${ob.latest_year}); ${(ob.window_deaths||0).toLocaleString()} deaths over ${ob.window}.</div>
-          <div class="irat">Shown to validate the read-out against reality. Deliberately excluded from the susceptibility score, so the tool stays descriptive rather than predicting its own outcome.</div>
+          <div class="irat">The end of the pathway, shown to check the read-out against what happened. It is never an input: scoring the outcome would let the tool partly predict itself. It also describes the past. UCDP's annual release runs about two years behind, so these figures end in ${ob.latest_year}, while stage 2 shows conditions now. Read the two as before and now, not as cause and effect.</div>
           <div class="src">source: <a href="${ob.source_url}" target="_blank" rel="noopener">${ob.source} ↗</a></div>
         </div></div>`;
       }
@@ -1280,6 +1289,25 @@ function openCountry(iso3){
   fillSpeiSpark(c.iso3);
   dr.classList.add('on'); $('#scrim').classList.add('on');
 }
+/* Stage 2 has two streams with different jobs: GDACS events raise the alert,
+   SPEI is observed and shown only. The header names the live boost. */
+const GDACS_ROLE = 'The only stage-2 input to the alert. A country takes the boost of its strongest active event: Green +6, Orange +16, Red +28 alert points. Not part of the susceptibility score.';
+function distHeaderBoost(c){
+  const r = c.max_alert_rank||0;
+  if(!r || !c.active_disturbances.length) return '';
+  const sc = DATA.scoring || {dist_boost:{0:0,1:6,2:16,3:28}};
+  const b = sc.dist_boost[String(r)]||0, lvl = ['','Green','Orange','Red'][r];
+  const off = !state.useDisturbance;
+  return `<span class="alvl ${lvl}" style="margin:0 8px 0 auto${off?';opacity:.5':''}" title="Active ${lvl} GDACS event${off?' (boost switched off in Data layers)':''}">GDACS ${off?'boost off':'+'+b+' alert'}</span>`;
+}
+/* Stage 7 header: the observed outcome (UCDP deaths, latest year), tagged as
+   context. It is the pathway's END, never an input: scoring it would let the
+   tool partly predict its own outcome. */
+function outcomeHeader(ob, tint){
+  const d = ob.latest_deaths||0;
+  return `<span class="stage-score" style="color:${d?tint:'var(--muted)'}"><span class="tag" style="margin-right:6px;font-weight:500">outcome · not in score</span>${d.toLocaleString()} death${d===1?'':'s'} · last recorded ${ob.latest_year}</span>`;
+}
+
 /* ---------- stage 2: observed water-balance anomaly (SPEI) ---------- */
 let SPEI_HIST = null;            // /api/spei, fetched once on first drawer open
 const monthLabel = ym => { if(!ym) return '—'; const [y,m]=ym.split('-').map(Number);
@@ -1301,7 +1329,7 @@ function speiBlock(c, tint){
     ? ` <span class="tag" title="Covered by ${s.cells} one-degree grid cell${s.cells>1?'s':''}: the shares jump in steps of ${Math.round(100/s.cells)}%.">coarse · ${s.cells} cell${s.cells>1?'s':''}</span>` : '';
   return `<div class="ind"><div class="ibar"><i style="height:${s.extent??0}%;background:${tint};opacity:.7"></i><b>${fmt(s.extent,0)}%</b></div>
     <div class="imeta">
-      <div class="ilabel">Observed water-balance anomaly (SPEI) · ${monthLabel(s.month)}${coarse}</div>
+      <div class="ilabel">Observed water-balance anomaly (SPEI) · ${monthLabel(s.month)} <span class="tag">shown only</span>${coarse}</div>
       <div class="ival"><b>${fmt(s.dry,0)}%</b> of land severely dry, <b>${fmt(s.wet,0)}%</b> severely wet
         (|SPEI| ≥ 1.5 over 3 or 12 months).</div>
       <div class="ival">Country mean: 3-month ${speiFmt(s.spei3)} (${speiWord(s.spei3)}) · 12-month ${speiFmt(s.spei12)} (${speiWord(s.spei12)}), against ${s.baseline}.</div>
@@ -1452,7 +1480,7 @@ function buildMethod(){
     <h3>2 · Active disturbance</h3>
     <p>Real-time droughts (DR), floods (FL) and tropical cyclones (TC) are retrieved from <b>GDACS</b>, the
     Global Disaster Alert and Coordination System, with their Green / Orange / Red alert levels. An active
-    disturbance <b>raises</b> a country's score (Green +6, Orange +16, Red +28), and only a country that is
+    disturbance <b>raises</b> a country's alert (Green +6, Orange +16, Red +28), not its susceptibility score, and only a country that is
     both susceptible and currently disturbed can reach the top alert tiers — the framework's core
     relationship between standing conditions and a triggering event.</p>
     <p>An event spanning several countries counts on <b>every</b> country GDACS lists as affected, not only
@@ -1506,6 +1534,10 @@ function buildMethod(){
     actually occurred. This figure is <b>not</b> fed into the susceptibility score — using the outcome to
     build the score would turn a descriptive frame into a self-fulfilling predictor, which the framework's
     authors caution against.</p>
+    <p><b>Stages 2 and 7 are both outside the score, for opposite reasons.</b> Stage 2 is the trigger: it
+    is current (GDACS live, SPEI within months), and its GDACS events raise the alert while SPEI is shown
+    only. Stage 7 is the outcome: it is the past (UCDP's annual release runs about two years behind) and
+    feeds nothing. Seen side by side they are <i>before</i> and <i>now</i>, not cause and effect.</p>
 
     <h3>6 · Actors (descriptive, not scored)</h3>
     <p>The <b>Actors</b> category is populated from two complementary streams. UCDP names the
