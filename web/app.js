@@ -1569,9 +1569,16 @@ function buildMethod(){
 
     <h3>3 · Emerging news signal</h3>
     <p>A lightweight, standard-library RSS harvester skims ${(DATA.provenance&&DATA.provenance.news&&DATA.provenance.news.feeds_total)||16} open
-    humanitarian, water and conflict feeds. An article counts only if it sits on the framework's pathway —
-    it must mention a <b>water disturbance</b> term (drought, flood, dam, monsoon…) and a country; articles
-    that <i>also</i> mention instability/grievance are weighted higher as a water→instability <b>nexus</b>.
+    humanitarian, water and conflict feeds. An article counts only if it sits on the framework's pathway:
+    it must mention a <b>water disturbance</b> (drought, flood, dam, water shortage… in any inflection) and
+    a country. It counts as a water→instability <b>nexus</b>, weighted higher, only when an instability or
+    grievance term (clash, protest, militia, dispute…) appears <b>within twelve words of the water term in
+    the same sentence</b>; news digests and live blogs never count as nexus, because their items sit side by
+    side without being linked. Displacement, famine and deaths are not instability terms: the framework
+    places displacement among secondary impacts, and "floods killed twenty" describes a disaster.
+    Countries are matched longest name first, so "South Sudan" is not also read as Sudan, nor "Papua New
+    Guinea" as Guinea; an article naming more than four countries is a regional round-up and is not
+    attributed. The feeds are English-language, which under-represents local reporting.
     Matches are counted over a <b>${(DATA.provenance&&DATA.provenance.news&&DATA.provenance.news.window_days)||14}-day window anchored to publication date</b>
     (a single snapshot is too sparse), each kept with its headline, source and link.</p>
     <p>This is the deliberate complement to UCDP: <b>UCDP is the deep, authoritative, lagged record</b>

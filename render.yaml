@@ -29,4 +29,9 @@ services:
       # get_conflict() in server.py).
       # - key: UCDP_API_TOKEN
       #   sync: false   # set as a secret in the dashboard, not here
+      # Optional contact (email or project URL) added to the User-Agent that
+      # some providers, such as Wikimedia, ask automated clients to send. Set it
+      # in the dashboard, never here; without it requests carry the name only.
+      # - key: HEADWATERS_CONTACT
+      #   sync: false
     autoDeploy: true

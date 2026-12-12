@@ -19,8 +19,9 @@ q = f'''SELECT ?electionLabel ?date ?iso ?typeLabel WHERE {{
   FILTER(?date >= "{today.isoformat()}"^^xsd:dateTime && ?date <= "{end.isoformat()}"^^xsd:dateTime)
 }}'''
 url = "https://query.wikidata.org/sparql?" + urllib.parse.urlencode({"query": q, "format": "json"})
+from useragent import USER_AGENT  # contact from HEADWATERS_CONTACT, never hard-coded
 req = urllib.request.Request(url, headers={
-    "User-Agent": "Headwaters/1.0 (water-security research; pkeys.earth@gmail.com)",
+    "User-Agent": USER_AGENT,
     "Accept": "application/sparql-results+json"})
 for attempt in range(5):
     try:

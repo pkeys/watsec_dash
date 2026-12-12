@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 
-UA = "Headwaters/1.0 (water-security research; pkeys.earth@gmail.com)"
+from useragent import USER_AGENT as UA  # contact from HEADWATERS_CONTACT, never hard-coded
 WIKI_API = "https://en.wikipedia.org/w/api.php"
 SOURCE = "Wikipedia (national election calendar)"
 TTL = 24 * 3600  # election pages move slowly; refresh daily

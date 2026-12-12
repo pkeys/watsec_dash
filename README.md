@@ -73,6 +73,7 @@ the port.
 watsec_dash/
 ├── server.py              # stdlib HTTP server: fetch + cache + score + serve
 ├── news.py                # stdlib RSS harvester (real-time water→instability signal)
+├── newsmatch.py           # the matching rules it applies (pure functions, testable alone)
 ├── elections.py           # Wikipedia election-calendar fallback parser
 ├── seed_elections.py      # force-seed the Wikidata election cache
 ├── scripts/
@@ -168,6 +169,11 @@ Remaining categories without a suitable open, global quantitative dataset are ma
   reconstructible rather than a function of uptime (`cache/news_store.json` accumulates
   evidence toward that fixed window, since RSS exposes only recent items per feed),
   producing a real-time *water→instability* signal that complements UCDP's lagged record.
+  Matching rules live in `newsmatch.py`: countries are matched longest name first (so
+  "South Sudan" is not also Sudan), a nexus needs an instability term within 12 words of the
+  water term in the same sentence, digests never count as nexus, and articles naming more
+  than four countries are not attributed. The window resets whenever the cloud instance
+  restarts, because `cache/` is not persistent there.
   Each article keeps its headline, source and link. The signal nudges the live **alert**
   (capped, nexus-weighted) and flags "emerging" countries — it is **not** folded into the
   structural susceptibility score, since news is media-biased.

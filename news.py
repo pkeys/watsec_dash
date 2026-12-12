@@ -29,7 +29,7 @@ import urllib.request
 import urllib.error
 import xml.etree.ElementTree as ET
 
-USER_AGENT = "Headwaters/1.0 (water-security research; pkeys.earth@gmail.com)"
+from useragent import USER_AGENT  # contact from HEADWATERS_CONTACT, never hard-coded
 
 # A curated, lightweight subset of free RSS feeds weighted toward water,
 # humanitarian, hazard and conflict reporting — the framework's pathway.
@@ -63,23 +63,9 @@ FEEDS = [
     ("Rappler (Philippines)",       "https://www.rappler.com/feed/"),
 ]
 
-# The framework's left side: a water disturbance must be present for an article
-# to count toward this signal at all.
-WATER_TERMS = [
-    "drought", "flood", "water shortage", "water scarcity", "water crisis",
-    "water stress", "dam", "river", "irrigation", "rainfall", "monsoon",
-    "cyclone", "typhoon", "hurricane", "famine", "crop failure", "harvest",
-    "aquifer", "groundwater", "reservoir", "desertification", "dry spell",
-    "water supply", "wells", "rains", "deluge", "inundation",
-]
-
-# The framework's right side: instability / grievance / mobilisation.
-INSTABILITY_TERMS = [
-    "conflict", "clash", "protest", "unrest", "violence", "riot", "militia",
-    "insurgency", "displaced", "displacement", "refugee", "grievance",
-    "tension", "attack", "killed", "armed", "crisis", "dispute", "uprising",
-    "demonstration", "rebel", "fighters", "war", "instability", "famine",
-]
+# Which articles count, for which countries, and which are a water ->
+# instability nexus: see newsmatch.py (pure matching rules, testable alone).
+import newsmatch
 
 # Named non-state actors to surface in the Actors category as a LIGHT, current
 # complement to the UCDP roster. Each: (regex term, display label, home ISO3).
@@ -102,7 +88,7 @@ NAMED_GROUPS = [
     ("wagner", "Wagner / Africa Corps", None),
     ("tplf", "TPLF", "ETH"),
     ("fano", "Fano", "ETH"),
-    ("ola|oromo liberation", "Oromo Liberation Army (OLA)", "ETH"),
+    ("oromo liberation", "Oromo Liberation Army (OLA)", "ETH"),
     ("cjtf", "Civilian Joint Task Force", "NGA"),
     ("pkk", "PKK", "TUR"),
     ("gang", "Armed gangs", "HTI"),
@@ -193,50 +179,6 @@ def fetch_feed(url, timeout=12):
     return entries
 
 
-# Demonyms / alternates to improve recall for conflict-prone countries whose
-# news mentions rarely use the formal World Bank country name.
-DEMONYMS = {
-    "AFG": ["afghan", "kabul", "taliban"], "SYR": ["syrian", "damascus"],
-    "YEM": ["yemeni", "houthi", "sanaa"], "SOM": ["somali", "mogadishu", "al-shabaab"],
-    "SDN": ["sudanese", "khartoum", "darfur"], "SSD": ["south sudanese", "juba"],
-    "ETH": ["ethiopian", "addis ababa", "tigray", "amhara", "oromia"],
-    "COD": ["congolese", "kinshasa", "goma", "dr congo", "drc"],
-    "NGA": ["nigerian", "abuja", "boko haram"], "MLI": ["malian", "bamako"],
-    "BFA": ["burkinabe", "ouagadougou", "burkina faso"], "NER": ["nigerien", "niamey"],
-    "PAK": ["pakistani", "islamabad", "karachi"], "IND": ["indian", "new delhi"],
-    "UKR": ["ukrainian", "kyiv", "kiev"], "RUS": ["russian", "moscow", "kremlin"],
-    "IRN": ["iranian", "tehran"], "IRQ": ["iraqi", "baghdad"],
-    "MMR": ["myanmar", "burmese", "rohingya", "naypyidaw"], "KEN": ["kenyan", "nairobi"],
-    "TCD": ["chadian", "n'djamena"], "MOZ": ["mozambican", "maputo", "cabo delgado"],
-    "ZWE": ["zimbabwean", "harare"], "VEN": ["venezuelan", "caracas"],
-    "HTI": ["haitian", "port-au-prince"], "LBN": ["lebanese", "beirut", "hezbollah"],
-    "PSE": ["palestinian", "gaza", "west bank"], "ISR": ["israeli", "jerusalem", "tel aviv"],
-    "BGD": ["bangladeshi", "dhaka"], "LKA": ["sri lankan", "colombo"],
-    "MDG": ["malagasy", "antananarivo"], "MWI": ["malawian", "lilongwe"],
-    "TZA": ["tanzanian", "dodoma", "dar es salaam"], "UGA": ["ugandan", "kampala"],
-    "CMR": ["cameroonian", "yaounde"], "CAF": ["central african republic", "bangui"],
-    "BDI": ["burundian", "bujumbura"], "EGY": ["egyptian", "cairo", "nile"],
-}
-
-
-def build_country_matchers(countries):
-    """ISO3 -> compiled regex that matches the country name or a demonym.
-    `countries` is the dashboard's {iso3: {name, ...}} map."""
-    matchers = {}
-    for iso, meta in countries.items():
-        terms = set()
-        name = meta["name"]
-        base = re.split(r"[,(]", name)[0].strip()  # 'Congo, Dem. Rep.' -> 'Congo'
-        if len(base) >= 4:
-            terms.add(base.lower())
-        terms.update(DEMONYMS.get(iso, []))
-        terms = [re.escape(t) for t in terms if len(t) >= 4]
-        if not terms:
-            continue
-        matchers[iso] = re.compile(r"\b(" + "|".join(sorted(terms, key=len, reverse=True)) + r")\b")
-    return matchers
-
-
 def _load_store(path):
     import json, os
     if path and os.path.exists(path):
@@ -271,17 +213,17 @@ def harvest(countries, store_path=None, window_days=14, max_per_feed=40, now=Non
     import json, os
     now = now or int(time.time())
     cutoff = now - window_days * 86400
-    matchers = build_country_matchers(countries)
-    water_re = re.compile(r"\b(" + "|".join(re.escape(t) for t in WATER_TERMS) + r")\b")
-    instab_re = re.compile(r"\b(" + "|".join(re.escape(t) for t in INSTABILITY_TERMS) + r")\b")
+    index = newsmatch.build_country_index(countries)
     group_res = [(re.compile(r"\b(" + pat + r")\b"), label, iso) for pat, label, iso in NAMED_GROUPS]
 
     store = _load_store(store_path)
-    articles = {u: a for u, a in store.get("articles", {}).items()
+    # Articles matched under older rules are dropped and re-read from the feeds.
+    stored = store.get("articles", {}) if store.get("match_version") == newsmatch.MATCH_VERSION else {}
+    articles = {u: a for u, a in stored.items()
                 if _effective_ts(a) >= cutoff}  # prune by publication date
 
     feeds_ok, feeds_failed, scanned, new_relevant = 0, [], 0, 0
-    undated, too_old = 0, 0
+    undated, too_old, broad_skipped = 0, 0, 0
     for name, url in FEEDS:
         try:
             entries = fetch_feed(url)
@@ -295,12 +237,16 @@ def harvest(countries, store_path=None, window_days=14, max_per_feed=40, now=Non
             link = e["link"]
             if not link or link in articles:
                 continue
-            blob = (e["title"] + " " + e["summary"]).lower()
-            if not water_re.search(blob):
+            m = newsmatch.classify(e["title"], e["summary"], index)
+            if not m["water"]:
                 continue                       # must sit on the framework's pathway
-            hits = [iso for iso, rx in matchers.items() if rx.search(blob)]
+            if m["broad"]:
+                broad_skipped += 1             # a regional round-up: not attributed
+                continue
+            hits = m["countries"]
             if not hits:
                 continue
+            blob = (e["title"] + " " + e["summary"]).lower()
             groups = [{"label": label, "iso": iso}
                       for rx, label, iso in group_res if rx.search(blob)]
             pub_ts = parse_published(e["published"], now=now)
@@ -313,7 +259,7 @@ def harvest(countries, store_path=None, window_days=14, max_per_feed=40, now=Non
                 "headline": e["title"][:170], "source": name, "url": link,
                 "published": e["published"][:40], "published_ts": pub_ts,
                 "first_seen": now,
-                "nexus": bool(instab_re.search(blob)), "countries": hits,
+                "nexus": m["nexus"], "countries": hits,
                 "groups": groups,
             }
             new_relevant += 1
@@ -322,7 +268,8 @@ def harvest(countries, store_path=None, window_days=14, max_per_feed=40, now=Non
     if store_path:
         try:
             with open(store_path, "w") as f:
-                json.dump({"articles": articles, "updated": now}, f)
+                json.dump({"articles": articles, "updated": now,
+                           "match_version": newsmatch.MATCH_VERSION}, f)
         except OSError:
             pass
 
@@ -362,7 +309,10 @@ def harvest(countries, store_path=None, window_days=14, max_per_feed=40, now=Non
         "articles_scanned": scanned, "new_relevant": new_relevant,
         "articles_undated": undated, "articles_before_window": too_old,
         "window_articles": len(articles), "window_articles_dated": dated,
-        "water_terms": len(WATER_TERMS), "instability_terms": len(INSTABILITY_TERMS),
+        "water_terms": len(newsmatch.WATER_TERMS),
+        "instability_terms": len(newsmatch.INSTABILITY_TERMS),
+        "match_version": newsmatch.MATCH_VERSION, "near_words": newsmatch.NEAR_WORDS,
+        "max_countries": newsmatch.MAX_COUNTRIES, "roundups_skipped": broad_skipped,
     }
     return data, meta
 

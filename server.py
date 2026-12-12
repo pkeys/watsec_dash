@@ -75,7 +75,9 @@ TTL_INDICATOR = 24 * 3600
 TTL_DISTURBANCE = 30 * 60
 TTL_COUNTRY = 7 * 24 * 3600
 
-USER_AGENT = "Headwaters/1.0 (water-security research; contact pkeys.earth@gmail.com)"
+# Contact for upstream services comes from the HEADWATERS_CONTACT env var
+# (see useragent.py); it is never hard-coded.
+from useragent import USER_AGENT  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Provenance registry — the single source of truth for "where did this come from".

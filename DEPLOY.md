@@ -74,6 +74,21 @@ served from the committed seed and never fetched on a web request (see below).
 > Political Protest) with [`tools/ucdp_recent.py`](tools/ucdp_recent.py); that commit is made
 > only when UCDP has released new data, and it does redeploy the site.
 
+## Contact address for upstream services (optional)
+
+Some providers ask automated clients to name a contact in the `User-Agent` header
+(Wikimedia does, for the Wikipedia election fallback). HEADWATERS reads it from the
+`HEADWATERS_CONTACT` environment variable (an email address or a project URL), via
+[`useragent.py`](useragent.py); it is never written into the code. Set it in the Render
+dashboard's **Environment** tab, or before running locally:
+
+```bash
+HEADWATERS_CONTACT="you@example.org" python3 server.py
+```
+
+Without it, requests send `Headwaters/1.0 (water-security research)` only, which every
+source accepted when tested in December 2026.
+
 ## Refreshing the seeded conflict data (with the UCDP API token)
 
 UCDP introduced **token-authenticated** API access in February 2026 (free — request
