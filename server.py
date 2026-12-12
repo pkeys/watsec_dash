@@ -208,9 +208,10 @@ FRAMEWORK_NOTE = (
     "an event. Stage 2 holds no structural indicator by design: §3.2 defines a "
     "water disturbance as an event or regime shift. It is filled instead by a "
     "disturbance state shown beside the susceptibility score and never added to "
-    "it: live GDACS events, and the observed water-balance anomaly (SPEI-3 and "
-    "SPEI-12 against 1991-2020) as the share of a country's land that is "
-    "severely dry or severely wet."
+    "it: live GDACS events, which raise the alert, and the observed water-balance "
+    "anomaly (SPEI over a 3-, 6-, 9- or 12-month window, 3 by default, against "
+    "1991-2020) as the share of a country's land that is severely dry or "
+    "severely wet, which is shown only."
 )
 
 SOURCES = [
@@ -265,7 +266,7 @@ SOURCES = [
      "api": "/api/spei (precomputed by tools/spei_precompute.py)",
      "license": "Open data (CSIC); cite Vicente-Serrano et al. (2010), J. Climate 23:1696-1718",
      "auth": "none (public monthly files)",
-     "role": "Stage-2 DISTURBANCE STATE: SPEI-3 (seasonal) and SPEI-12 (annual) re-standardised per grid cell against 1991-2020, averaged per country, with the share of land severely dry or wet (|SPEI| >= 1.5). Shown beside the susceptibility score; never added to it or to the alert. Public files lag the live monitor by a few months; the month is shown with every value."},
+     "role": "Stage-2 DISTURBANCE STATE: SPEI over 3, 6, 9 and 12 months (3 by default; the window is chosen in the app), re-standardised per grid cell against 1991-2020, averaged per country, with the share of land severely dry or wet (|SPEI| >= 1.5). Shown beside the susceptibility score; never added to it or to the alert. Public files are refreshed irregularly and lag the live monitor by months; the month is shown with every value."},
     {"id": "basemap", "name": "Natural Earth geometry (country borders + 50m river centerlines)",
      "url": "https://www.naturalearthdata.com/", "api": "/api/world, /api/rivers (cached locally)",
      "license": "Public domain (Natural Earth)", "auth": "none",
@@ -1326,10 +1327,14 @@ def build_payload():
         sp = spei_data.get(iso)
         dstate = None
         if sp:
-            dstate = {k: sp.get(k) for k in ("extent", "dry", "wet", "dry3", "wet3",
-                                             "dry12", "wet12", "spei3", "spei12",
-                                             "spei3_raw", "spei12_raw", "cells")}
+            # every accumulation window (3/6/9/12 months); the browser picks one.
+            # 24-month histories stay in /api/spei to keep this payload small.
+            dstate = {"cells": sp.get("cells"),
+                      "w": {w: {k: v for k, v in rec.items() if k != "hist"}
+                            for w, rec in (sp.get("w") or {}).items()}}
             dstate.update({"month": spei_meta.get("latest_month"),
+                           "windows": spei_meta.get("windows"),
+                           "default_window": spei_meta.get("default_window"),
                            "baseline": spei_meta.get("baseline"),
                            "source": "SPEI Global Drought Monitor (CSIC)",
                            "source_url": spei_meta.get("url")})
@@ -1445,6 +1450,7 @@ def build_payload():
             "elections": election_meta,
             "spei": {k: spei_meta.get(k) for k in ("source", "url", "latest_month",
                                                     "baseline", "severe_threshold",
+                                                    "windows", "default_window",
                                                     "citation", "generated_at")} if spei_meta else None,
         },
         "disturbances": disturbances,

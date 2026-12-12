@@ -17,28 +17,31 @@ in the Sahel and in Scandinavia, which is what a disturbance needs: a departure
 from what the system is adapted to (§3.2 of Beames et al.: events and regime
 shifts, not standing properties).
 
-Two windows:
+Four accumulation windows, chosen in the app (default 3):
   SPEI-3  the past three months: seasonal, agricultural drought or wet spells
+  SPEI-6  half a year: a growing season plus its run-up; soil moisture
+  SPEI-9  three seasons: the transition toward hydrological drought
   SPEI-12 the past year: hydrological drought (reservoirs, rivers, groundwater)
 
 Per country (world-atlas 110m polygons on the 1-degree grid; cells weighted by
-cos(latitude); same masks as the forecast layer):
-  spei3, spei12   area-weighted mean of the latest month
-  dry3/12, wet3/12   % of land area at <= -1.5 / >= +1.5
-  dry, wet        % of area severely dry (wet) on EITHER window
-  extent          % of area severely dry OR severely wet on either window.
-                  This is the stage-2 "disturbance state", a plain area share
-                  (0-100), so it needs no normalisation and reads directly.
-  hist3, hist12   the last 24 monthly area means, for sparklines
+cos(latitude); same masks as the forecast layer), for each window w:
+  w[w].mean       area-weighted mean of the latest month (rebased)
+  w[w].raw        the same from the monitor's own whole-record values
+  w[w].dry, .wet  % of land area at <= -1.5 / >= +1.5. Their sum is the
+                  stage-2 "disturbance state" for that window: a plain area
+                  share (0-100) that needs no normalisation.
+  w[w].hist       the last 24 monthly area means, for sparklines
 
 Source: the CSIC SPEI Global Drought Monitor (1 degree, monthly, from 1950).
-The public files lag the monitor itself by a few months; pass --spei03/--spei12
-with newer files when available. The month every value refers to is stored in
+The public files lag the monitor itself: they are refreshed irregularly (the
+copy used in Dec 2026 was last modified 5 Aug 2026 and ends at July). Pass
+--spei03 etc. with newer files when available. The month every value refers to is stored in
 _meta and shown next to every number in the app.
 
 Usage:
   python3 tools/spei_precompute.py --out seed_cache/spei.json
-  python3 tools/spei_precompute.py --spei03 path/spei03.nc --spei12 path/spei12.nc --out ...
+  python3 tools/spei_precompute.py --spei03 p/spei03.nc --spei06 p/spei06.nc \
+      --spei09 p/spei09.nc --spei12 p/spei12.nc --out ...
 """
 import argparse, datetime, json, os, sys, time, urllib.request
 
@@ -53,6 +56,7 @@ UA = {"User-Agent": "water-security-research-bot/1.0"}
 SEVERE = 1.5          # |SPEI| >= 1.5: "severely" dry / wet (standard classes)
 HIST = 24             # months of history for sparklines
 BASE_YEARS = (1991, 2020)   # re-standardisation baseline (same as the forecast layer)
+WINDOWS = (3, 6, 9, 12)     # accumulation periods, months
 
 
 def get(src, work):
@@ -121,8 +125,8 @@ def pct(flag, valid, w):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--spei03", default=f"{BASE}/spei03.nc")
-    ap.add_argument("--spei12", default=f"{BASE}/spei12.nc")
+    for w in WINDOWS:
+        ap.add_argument(f"--spei{w:02d}", default=f"{BASE}/spei{w:02d}.nc")
     ap.add_argument("--topo", default="seed_cache/world-110m.json")
     ap.add_argument("--m49", default="seed_cache/m49_iso3.json")
     ap.add_argument("--work", default="/tmp/spei_work")
@@ -131,55 +135,59 @@ def main():
     if not os.path.exists(a.topo) and os.path.exists("cache/world-110m.json"):
         a.topo = "cache/world-110m.json"
 
-    lat, lon, d3, s3, r3 = load(get(a.spei03, a.work))
-    lat12, lon12, d12, s12, r12 = load(get(a.spei12, a.work))
-    assert np.allclose(lat, lat12) and np.allclose(lon, lon12), "grids differ"
-    assert d3[-1] == d12[-1], f"latest months differ: {d3[-1]} vs {d12[-1]}"
-    months = [d.strftime("%Y-%m") for d in d3]
+    files = {w: getattr(a, f"spei{w:02d}") for w in WINDOWS}
+    loaded = {}
+    for w in WINDOWS:
+        print(f"  loading SPEI-{w} ...", file=sys.stderr)
+        loaded[w] = load(get(files[w], a.work))
+    lat, lon, dref = loaded[WINDOWS[0]][:3]
+    for w in WINDOWS[1:]:
+        assert np.allclose(lat, loaded[w][0]) and np.allclose(lon, loaded[w][1]), "grids differ"
+        assert loaded[w][2][-1] == dref[-1], f"latest months differ: SPEI-{w} {loaded[w][2][-1]} vs {dref[-1]}"
+    months = [d.strftime("%Y-%m") for d in dref]
 
     print("  building country masks ...", file=sys.stderr)
     masks = build_masks(a.topo, a.m49, lat, lon)
 
-    L3, L12 = s3[-1], s12[-1]
     data = {}
     for iso, m in sorted(masks.items()):
-        mk, w = m["mask"], m["w"]
-        v3, v12 = L3[mk], L12[mk]
-        ok3, ok12 = np.isfinite(v3), np.isfinite(v12)
-        if not (ok3.any() or ok12.any()):
-            continue            # e.g. a small island whose cell is ocean
-        okany = ok3 | ok12
-        dry3 = ok3 & (v3 <= -SEVERE); wet3 = ok3 & (v3 >= SEVERE)
-        dry12 = ok12 & (v12 <= -SEVERE); wet12 = ok12 & (v12 >= SEVERE)
+        mk, wt = m["mask"], m["w"]
 
         def mean(v, ok):
-            return round(float(np.average(v[ok], weights=w[ok])), 2) if ok.any() else None
+            return round(float(np.average(v[ok], weights=wt[ok])), 2) if ok.any() else None
 
         def hist(stack):
             out = []
             for k in range(stack.shape[0]):
                 v = stack[k][mk]; ok = np.isfinite(v)
-                out.append(round(float(np.average(v[ok], weights=w[ok])), 2) if ok.any() else None)
+                out.append(round(float(np.average(v[ok], weights=wt[ok])), 2) if ok.any() else None)
             return out
 
-        rv3, rv12 = r3[-1][mk], r12[-1][mk]
-        data[iso] = {
-            "spei3": mean(v3, ok3), "spei12": mean(v12, ok12),
-            # the monitor's own (whole-record) values, kept for transparency
-            "spei3_raw": mean(rv3, np.isfinite(rv3)), "spei12_raw": mean(rv12, np.isfinite(rv12)),
-            "dry3": pct(dry3, ok3, w), "wet3": pct(wet3, ok3, w),
-            "dry12": pct(dry12, ok12, w), "wet12": pct(wet12, ok12, w),
-            "dry": pct(dry3 | dry12, okany, w), "wet": pct(wet3 | wet12, okany, w),
-            "extent": pct(dry3 | dry12 | wet3 | wet12, okany, w),
-            "cells": int(okany.sum()),
-            "hist3": hist(s3), "hist12": hist(s12),
-        }
+        rec, cells = {}, 0
+        for w in WINDOWS:
+            z, raw = loaded[w][3], loaded[w][4]
+            v, rv = z[-1][mk], raw[-1][mk]
+            ok = np.isfinite(v)
+            if not ok.any():
+                continue
+            cells = max(cells, int(ok.sum()))
+            rec[str(w)] = {
+                "mean": mean(v, ok),
+                "raw": mean(rv, np.isfinite(rv)),
+                "dry": pct(ok & (v <= -SEVERE), ok, wt),
+                "wet": pct(ok & (v >= SEVERE), ok, wt),
+                "hist": hist(z),
+            }
+        if not rec:
+            continue            # e.g. a small island whose cell is ocean
+        data[iso] = {"cells": cells, "w": rec}
 
     out = {
         "_meta": {
             "source": "SPEI Global Drought Monitor (CSIC), 1 degree, monthly",
             "url": "https://spei.csic.es/map/maps.html",
-            "files": [a.spei03, a.spei12],
+            "files": [files[w] for w in WINDOWS],
+            "windows": list(WINDOWS), "default_window": 3,
             "latest_month": months[-1], "months": months,
             "severe_threshold": SEVERE,
             "baseline": f"{BASE_YEARS[0]}-{BASE_YEARS[1]}",

@@ -40,8 +40,9 @@ UA = "Headwaters-snapshot/1.0"
 CSV_COLS = ["date", "iso3", "name", "region", "income", "tier", "alert_score",
             "susceptibility", "completeness", "stage_systemic", "stage_direct",
             "stage_secondary", "stage_social", "max_alert_rank", "gdacs_events",
-            "news_nexus", "news_water", "election_days", "election_boost",
-            "spei_extent", "spei_dry", "spei_wet", "spei_month",
+            "news_nexus", "news_water", "election_days", "election_boost", "spei_month",
+            "spei3", "spei3_dry", "spei3_wet", "spei6", "spei6_dry", "spei6_wet",
+            "spei9", "spei9_dry", "spei9_wet", "spei12", "spei12_dry", "spei12_wet",
             "obs_year", "obs_deaths", "obs_events"]
 
 
@@ -84,8 +85,10 @@ def compact_country(c):
         "election": {"date": el.get("next_date"), "days_until": el.get("days_until"),
                      "in_window": el.get("anticipation")} if el else None,
         "election_boost": c.get("election_boost"),
-        "disturbance_state": {k: ds.get(k) for k in ("extent", "dry", "wet", "spei3",
-                                                     "spei12", "month", "baseline")} if ds else None,
+        # every SPEI window: {"3": {mean, dry, wet}, "6": ..., "9": ..., "12": ...}
+        "disturbance_state": {"month": ds.get("month"), "baseline": ds.get("baseline"),
+                              "w": {w: {k: r.get(k) for k in ("mean", "dry", "wet")}
+                                    for w, r in (ds.get("w") or {}).items()}} if ds else None,
         "observed": {k: ob.get(k) for k in ("latest_year", "latest_deaths", "latest_events",
                                             "window", "window_deaths")} if ob else None,
     }
@@ -134,6 +137,11 @@ def build_snapshot(payload, date, source):
 def csv_row(date, c):
     st = c.get("stages") or {}
     ds = c.get("disturbance_state") or {}
+    sw = ds.get("w") or {}
+    spei = []
+    for w in ("3", "6", "9", "12"):
+        r = sw.get(w) or {}
+        spei += [r.get("mean"), r.get("dry"), r.get("wet")]
     ob = c.get("observed") or {}
     el = c.get("election") or {}
     return [date, c["iso3"], c.get("name"), c.get("region"), c.get("income"),
@@ -142,9 +150,8 @@ def csv_row(date, c):
             st.get("secondary"), st.get("social"), c.get("max_alert_rank"),
             len(c.get("gdacs") or []), (c.get("news") or {}).get("nexus"),
             (c.get("news") or {}).get("water"), el.get("days_until"),
-            c.get("election_boost"), ds.get("extent"), ds.get("dry"), ds.get("wet"),
-            ds.get("month"), ob.get("latest_year"), ob.get("latest_deaths"),
-            ob.get("latest_events")]
+            c.get("election_boost"), ds.get("month"), *spei,
+            ob.get("latest_year"), ob.get("latest_deaths"), ob.get("latest_events")]
 
 
 def rebuild_csv(out_dir):

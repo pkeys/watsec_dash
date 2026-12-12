@@ -1124,9 +1124,33 @@ function actorsBlock(c){
    DISTURBANCE STATE instead (share of land severely dry or wet, SPEI), which
    sits beside the susceptibility score and is never averaged into it. */
 function stageShown(c, k){
-  if(k==='disturbance' && c.stages[k]==null && c.disturbance_state && c.disturbance_state.extent!=null)
-    return {v:c.disturbance_state.extent, state:true};
+  if(k==='disturbance' && c.stages[k]==null){
+    const s = speiState(c);
+    if(s && s.extent!=null) return {v:s.extent, state:true};
+  }
   return {v:c.stages[k], state:false};
+}
+/* SPEI accumulation window (months) used for the disturbance state, chosen in
+   the drawer and remembered. 3 by default: the seasonal window, closest to the
+   framework's "event" sense of a disturbance and to rainfed livelihoods. */
+const SPEI_WINDOWS = [3,6,9,12];
+const SPEI_WIN_KEY = 'headwaters-spei-window';
+let SPEI_WIN = (()=>{ try{ const v=+localStorage.getItem(SPEI_WIN_KEY); return SPEI_WINDOWS.includes(v)?v:3; }catch(e){ return 3; } })();
+const SPEI_WIN_NOTE = {3:'seasonal: agricultural drought or wet spells', 6:'half a year: a growing season and its run-up',
+  9:'three seasons: toward hydrological drought', 12:'a year: hydrological drought (rivers, reservoirs, groundwater)'};
+function speiState(c){
+  const d = c.disturbance_state; if(!d || !d.w) return null;
+  const r = d.w[String(SPEI_WIN)]; if(!r) return null;
+  const extent = (r.dry==null||r.wet==null) ? null : Math.round((r.dry+r.wet)*10)/10;
+  return {...r, extent, win:SPEI_WIN, cells:d.cells, month:d.month, baseline:d.baseline,
+          source:d.source, source_url:d.source_url};
+}
+function setSpeiWin(w){
+  w = +w; if(!SPEI_WINDOWS.includes(w)) return;
+  SPEI_WIN = w; try{ localStorage.setItem(SPEI_WIN_KEY, String(w)); }catch(e){}
+  const inner = $('#drawerInner'), top = inner ? inner.scrollTop : 0;
+  renderAll();
+  if(state.openIso && $('#drawer').classList.contains('on')){ openCountry(state.openIso); if(inner) inner.scrollTop = top; }
 }
 /* compact 7-stage bar chart shown at the top of a drill-down */
 function stageSparkline(c){
@@ -1319,7 +1343,7 @@ function speiWord(v){
   return a>=2?`extremely ${side}`:a>=1.5?`severely ${side}`:a>=1?`moderately ${side}`:'near normal';
 }
 function speiBlock(c, tint){
-  const s = c.disturbance_state;
+  const s = speiState(c);
   if(!s){
     return `<div class="ind"><div class="ibar"><b style="color:var(--dim)">—</b></div><div class="imeta">
       <div class="ilabel">Observed water-balance anomaly (SPEI)</div>
@@ -1327,16 +1351,21 @@ function speiBlock(c, tint){
   }
   const coarse = s.cells!=null && s.cells<=3
     ? ` <span class="tag" title="Covered by ${s.cells} one-degree grid cell${s.cells>1?'s':''}: the shares jump in steps of ${Math.round(100/s.cells)}%.">coarse · ${s.cells} cell${s.cells>1?'s':''}</span>` : '';
+  const sel = `<label class="spei-win">Window
+      <select onchange="setSpeiWin(this.value)" aria-label="SPEI accumulation window">
+        ${SPEI_WINDOWS.map(w=>`<option value="${w}"${w===s.win?' selected':''}>${w} months${w===3?' (default)':''}</option>`).join('')}
+      </select></label>`;
   return `<div class="ind"><div class="ibar"><i style="height:${s.extent??0}%;background:${tint};opacity:.7"></i><b>${fmt(s.extent,0)}%</b></div>
     <div class="imeta">
-      <div class="ilabel">Observed water-balance anomaly (SPEI) · ${monthLabel(s.month)} <span class="tag">shown only</span>${coarse}</div>
+      <div class="ilabel">Observed water-balance anomaly (SPEI-${s.win}) · ${monthLabel(s.month)} <span class="tag">shown only</span>${coarse}</div>
+      <div class="spei-ctl">${sel}<span class="muted small">${SPEI_WIN_NOTE[s.win]}</span></div>
       <div class="ival"><b>${fmt(s.dry,0)}%</b> of land severely dry, <b>${fmt(s.wet,0)}%</b> severely wet
-        (|SPEI| ≥ 1.5 over 3 or 12 months).</div>
-      <div class="ival">Country mean: 3-month ${speiFmt(s.spei3)} (${speiWord(s.spei3)}) · 12-month ${speiFmt(s.spei12)} (${speiWord(s.spei12)}), against ${s.baseline}.</div>
+        (|SPEI-${s.win}| ≥ 1.5).</div>
+      <div class="ival">Country mean ${speiFmt(s.mean)} (${speiWord(s.mean)}), against ${s.baseline}.</div>
       <div class="spei-spark" data-iso="${c.iso3}"><span class="muted small">loading 24-month history…</span></div>
-      <div class="irat">The climatic water balance (rain minus evaporative demand), standardised against each place's own 1991–2020 record, so −1.5 means the same departure everywhere. A disturbance is a departure from what a system is adapted to (§3.2), which is why it is measured locally. Shown as the <b>disturbance state</b>: beside the susceptibility score, never added to it or to the alert.
-        The monitor's own values (whole-record baseline) are ${speiFmt(s.spei3_raw)} and ${speiFmt(s.spei12_raw)}; they read drier because steady warming is counted as drought.</div>
-      <div class="src">source: <a href="${s.source_url}" target="_blank" rel="noopener">${s.source} ↗</a> · public files lag the live monitor by a few months</div>
+      <div class="irat">The climatic water balance (rain minus evaporative demand) summed over the past ${s.win} months, standardised against each place's own 1991–2020 record, so −1.5 means the same departure everywhere. A disturbance is a departure from what a system is adapted to (§3.2), which is why it is measured locally. Shorter windows catch seasonal shocks and swing month to month; longer ones show slow hydrological drought. Shown as the <b>disturbance state</b>: beside the susceptibility score, never added to it or to the alert.
+        The monitor's own value (whole-record baseline) is ${speiFmt(s.raw)}; it reads drier because steady warming is counted as drought.</div>
+      <div class="src">source: <a href="${s.source_url}" target="_blank" rel="noopener">${s.source} ↗</a> · public files lag the live monitor by months</div>
     </div></div>`;
 }
 async function fillSpeiSpark(iso){
@@ -1347,31 +1376,32 @@ async function fillSpeiSpark(iso){
   }catch(e){ host.innerHTML = '<span class="muted small">History unavailable.</span>'; return; }
   const d = SPEI_HIST.data[iso], months = SPEI_HIST._meta.months;
   if(!d){ host.innerHTML=''; return; }
-  host.innerHTML = speiSparkSVG(d.hist3, d.hist12, months);
+  host.innerHTML = speiSparkSVG(d.w, SPEI_WIN, months);
 }
-/* 24-month sparkline: SPEI-12 (bold, stage tint) and SPEI-3 (thin, ink), on a
-   fixed -3..+3 scale so countries compare; the ±1.5 "severe" guides dashed.
-   One axis; hover a month for both values. */
-function speiSparkSVG(h3, h12, months){
+/* 24-month sparkline of the selected window (stage tint), on a fixed -3..+3
+   scale so countries compare; the ±1.5 "severe" guides dashed. One axis.
+   Hover a month for all four windows. */
+function speiSparkSVG(byWin, win, months){
   const W=300, H=74, padL=22, padR=6, padT=6, padB=14, n=months.length;
   const x = i => padL + i*(W-padL-padR)/(n-1);
   const y = v => padT + (3-Math.max(-3,Math.min(3,v)))*(H-padT-padB)/6;
   const line = arr => { let dd='', pen=false; arr.forEach((v,i)=>{ if(v==null){pen=false;return;}
     dd += (pen?'L':'M')+x(i).toFixed(1)+','+y(v).toFixed(1); pen=true; }); return dd; };
   const tint = stageTint('disturbance');
+  const h = (byWin[String(win)]||{}).hist || [];
   const guides = [1.5,0,-1.5].map(v=>`<line x1="${padL}" x2="${W-padR}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" ${v?'stroke-dasharray="3 3"':''} stroke-width="1"/>
       <text x="${padL-4}" y="${y(v)+3}" text-anchor="end" font-size="8.5" fill="var(--dim)">${v>0?'+':v<0?'−':''}${Math.abs(v)}</text>`).join('');
+  const tip = i => SPEI_WINDOWS.filter(w=>byWin[String(w)]).map(w=>`${w}-month ${speiFmt(byWin[String(w)].hist[i])}`).join(' · ');
   const cells = months.map((m,i)=>`<rect x="${x(i)-(W-padL-padR)/(2*(n-1))}" y="${padT}" width="${(W-padL-padR)/(n-1)}" height="${H-padT-padB}" fill="transparent">
-      <title>${monthLabel(m)} · 3-month ${speiFmt(h3[i])} · 12-month ${speiFmt(h12[i])}</title></rect>`).join('');
-  return `<svg class="spei-svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="SPEI over the last 24 months">
+      <title>${monthLabel(m)} · ${tip(i)}</title></rect>`).join('');
+  return `<svg class="spei-svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="SPEI-${win} over the last 24 months">
       ${guides}
-      <path d="${line(h3)}" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-linejoin="round"/>
-      <path d="${line(h12)}" fill="none" stroke="${tint}" stroke-width="2" stroke-linejoin="round"/>
+      <path d="${line(h)}" fill="none" stroke="${tint}" stroke-width="2" stroke-linejoin="round"/>
       <text x="${padL}" y="${H-3}" font-size="8.5" fill="var(--dim)">${monthLabel(months[0])}</text>
       <text x="${W-padR}" y="${H-3}" font-size="8.5" fill="var(--dim)" text-anchor="end">${monthLabel(months[n-1])}</text>
       ${cells}
     </svg>
-    <div class="spei-key"><span><i style="background:${tint};height:2px"></i>12-month</span><span><i style="background:var(--muted)"></i>3-month</span><span class="dim">dashed: ±1.5 severe</span></div>`;
+    <div class="spei-key"><span><i style="background:${tint};height:2px"></i>${win}-month, country mean</span><span class="dim">dashed: ±1.5 severe · hover for all windows</span></div>`;
 }
 
 function closeDrawer(){ state.openIso = null; $('#drawer').classList.remove('on'); $('#scrim').classList.remove('on'); }
@@ -1487,10 +1517,15 @@ function buildMethod(){
     the first. A large drought can therefore raise twenty or more countries at once; GDACS's country list,
     not its footprint, decides which.</p>
     <p><b>Disturbance state (observed, not scored).</b> Stage 2 also shows the observed climatic water
-    balance from the <b>SPEI Global Drought Monitor</b> (CSIC): rain minus evaporative demand over the
-    past 3 months (seasonal) and 12 months (hydrological), standardised so that −1.5 is equally unusual
-    everywhere. Its headline is the <b>share of a country's land that is severely dry or severely wet</b>
-    (|SPEI| ≥ 1.5 on either window), a plain percentage. It is shown beside the susceptibility score and
+    balance from the <b>SPEI Global Drought Monitor</b> (CSIC): rain minus evaporative demand summed over
+    the past 3, 6, 9 or 12 months, standardised so that −1.5 is equally unusual everywhere. Its headline
+    is the <b>share of a country's land that is severely dry or severely wet</b> (|SPEI| ≥ 1.5), a plain
+    percentage. The window is chosen in each country's drill-down and applies everywhere. The default is
+    <b>3 months</b>: the seasonal window is closest to the framework's sense of a disturbance as an event
+    (§3.2) and to the rainfed livelihoods scored in stage 3. Longer windows show slower hydrological
+    drought in rivers, reservoirs and groundwater, and swing less from month to month. The windows can
+    disagree: in July 2026 Kenya was severely dry over 3 months on 79% of its land, but severely wet
+    over 6 months on 21%. It is shown beside the susceptibility score and
     is <b>never added to it or to the alert</b>: whether an observed anomaly should count as a disturbance
     for the alert tiers is a framework judgement this prototype leaves open.</p>
     <p class="muted small">Two choices, stated. (1) The monitor standardises over its whole 1950–present
@@ -1498,8 +1533,10 @@ function buildMethod(){
     drought (land area at ≤ −1.5 in July: about 3% in 1955, 32% in 2026). Each grid cell is therefore
     re-standardised against its own <b>1991–2020</b> record, the forecast layer's baseline: a disturbance is
     a departure from what a system is adapted to. Recent years remain drier than that normal, partly real
-    and partly the temperature-only evaporation estimate. (2) The public files lag the live monitor by a
-    few months; every value carries its month. The 1° grid is coarse for small countries, which are flagged.</p>
+    and partly the temperature-only evaporation estimate. (2) The public files lag the live monitor: they
+    are refreshed irregularly (the copy in use was last updated on 5 August 2026 and ends at July 2026),
+    while the monitor's own map is current but offers newer data only to registered users. Every value
+    carries its month. The 1° grid is coarse for small countries, which are flagged.</p>
 
     <h3>3 · Emerging news signal</h3>
     <p>A lightweight, standard-library RSS harvester skims ${(DATA.provenance&&DATA.provenance.news&&DATA.provenance.news.feeds_total)||16} open

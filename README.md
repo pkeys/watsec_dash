@@ -113,7 +113,7 @@ so you can isolate streams or stress-test how much any one drives the result.
 | # | Category | Data stream |
 |---|----------|-------------|
 | 1 | Antecedent systemic conditions | **UCDP** conflict fatalities (5 yr) · **Powell & Thyne** coups (15 yr) · **V-Dem** regime type (inverted-U) · WB: agriculture %GDP, youth %, rural % |
-| 2 | Water disturbance | **LIVE GDACS** drought/flood/cyclone (every affected country) · **SPEI-3/12** disturbance state, rebased to 1991–2020 (shown, not scored; `tools/spei_precompute.py`) |
+| 2 | Water disturbance | **LIVE GDACS** drought/flood/cyclone (every affected country) · **SPEI** disturbance state over a 3-, 6-, 9- or 12-month window (default 3; chosen in the app), rebased to 1991–2020 (shown, not scored; `tools/spei_precompute.py`) |
 | 3 | Direct impacts | WB: employment in agriculture |
 | 4 | Secondary impacts | WB: undernourishment, GDP/capita, safe-water access |
 | 5 | Antecedent social conditions | WB: Gini inequality, internet penetration |
