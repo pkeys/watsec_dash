@@ -133,7 +133,7 @@ async function boot(){
 const mean = a => a.reduce((s,x)=>s+x,0)/a.length;
 function electionBoost(e){
   if(!e || !e.anticipation) return 0;
-  const sc = DATA.scoring || {election_boost_cap:8, anticipation_days:180};
+  const sc = DATA.scoring || {election_boost_cap:8, anticipation_days:90};
   const frac = Math.max(0, 1 - (e.days_until||sc.anticipation_days)/sc.anticipation_days);
   return Math.round(sc.election_boost_cap*frac*10)/10;
 }
@@ -1186,7 +1186,7 @@ function openCountry(iso3){
         <span class="nm">${ev.label||ev.type} — ${ev.next_date} (${ev.days_until} days)</span>
         ${inWin?`<span class="alvl Orange">+${boost} alert</span>`:'<span class="alvl Green">beyond window</span>'}</div>
       <div class="muted small" style="margin:2px 0 4px">Flashpoint flag: a national election within
-        ${(DATA.scoring&&DATA.scoring.anticipation_days)||180} days nudges the live alert; it is not part of the
+        ${(DATA.scoring&&DATA.scoring.anticipation_days)||90} days nudges the live alert; it is not part of the
         structural score. source: <a href="${(DATA.provenance&&DATA.provenance.elections&&DATA.provenance.elections.url)||'https://query.wikidata.org/'}" target="_blank" rel="noopener">${((DATA.provenance&&DATA.provenance.elections&&DATA.provenance.elections.source)||'Wikidata').replace(/ \(.*/,'')} ↗</a></div>
     </div>`;
   }
@@ -1523,7 +1523,7 @@ function buildMethod(){
     <b>Wikipedia</b> “List of elections in &lt;year&gt;” pages, with the demonym→country map derived from
     Wikipedia's own demonym list (nothing hand-keyed). The framework treats elections as moments where actors
     mobilise grievance, so an election inside the
-    <b>${(DATA.scoring&&DATA.scoring.anticipation_days)||180}-day anticipation window</b> gives a small, capped
+    <b>${(DATA.scoring&&DATA.scoring.anticipation_days)||90}-day anticipation window</b> gives a small, capped
     nudge to the live <b>alert</b> (closer vote → larger nudge, max +${(DATA.scoring&&DATA.scoring.election_boost_cap)||8}) and
     shows an <b>“election window”</b> flag. Like the disturbance and news boosts, it is a <i>temporal</i> signal —
     not part of the structural susceptibility score.${(DATA.provenance&&DATA.provenance.elections&&DATA.provenance.elections.primary)?' <span class="muted">(Currently serving the Wikipedia fallback — WDQS was unavailable.)</span>':''}</p>
@@ -1534,6 +1534,11 @@ function buildMethod(){
     actually occurred. This figure is <b>not</b> fed into the susceptibility score — using the outcome to
     build the score would turn a descriptive frame into a self-fulfilling predictor, which the framework's
     authors caution against.</p>
+    <p><b>Kept for checking.</b> Because the outcome arrives about two years late, the tool saves
+    what it said about every country on the 1st of each month (tier, scores, indicators and live
+    inputs) to a public archive in its repository. In time this allows a fair test: did countries
+    rated High go on to see more instability than those rated Watch? The archive is never read
+    back into the ratings.</p>
     <p><b>Stages 2 and 7 are both outside the score, for opposite reasons.</b> Stage 2 is the trigger: it
     is current (GDACS live, SPEI within months), and its GDACS events raise the alert while SPEI is shown
     only. Stage 7 is the outcome: it is the past (UCDP's annual release runs about two years behind) and

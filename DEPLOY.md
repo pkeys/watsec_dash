@@ -65,6 +65,12 @@ served from the committed seed and never fetched on a web request (see below).
 > the repo's **Actions → keep-warm → Run workflow**. To stop it, disable the workflow
 > in the Actions tab.
 
+> **Monthly snapshot (included).** [`.github/workflows/snapshot.yml`](.github/workflows/snapshot.yml)
+> runs on the 1st of each month, saves the live ratings to `history/` with
+> [`tools/snapshot.py`](tools/snapshot.py) and commits them with `[skip render]` in the
+> message, so the commit does not redeploy the site. The workflow grants itself
+> `contents: write`, so the repository's default read-only token setting needs no change.
+
 ## Refreshing the seeded conflict data (with the UCDP API token)
 
 UCDP introduced **token-authenticated** API access in February 2026 (free — request

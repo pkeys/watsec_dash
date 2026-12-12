@@ -980,7 +980,7 @@ def get_food_prices(countries):
 ELECTION_WDQS = "https://query.wikidata.org/sparql"
 ELECTION_SOURCE = "Wikidata (national election calendar)"
 TTL_ELECTION = 3 * 24 * 3600
-ANTICIPATION_DAYS = 180      # within 6 months of a vote -> 'anticipation' window
+ANTICIPATION_DAYS = 90       # within 3 months of a vote -> 'anticipation' window
 ELECTION_LOOKAHEAD_DAYS = 300
 ELECTION_BOOST_CAP = 8       # max alert nudge (closer election -> larger), capped
 # Sub-national / non-national election types we exclude (framework cares about

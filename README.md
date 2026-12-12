@@ -77,6 +77,8 @@ watsec_dash/
 ├── seed_elections.py      # force-seed the Wikidata election cache
 ├── scripts/
 │   └── fetch_data.py      # download/warm every data dependency into ./cache
+├── tools/                 # offline builders (SPEI, forecast) and the snapshot archiver
+├── history/               # monthly dated snapshots of every rating (see below)
 ├── web/                   # single-page D3 dashboard (no build step)
 │   ├── index.html
 │   ├── styles.css
@@ -167,6 +169,24 @@ Remaining categories without a suitable open, global quantitative dataset are ma
   Schmeier S, Wolf AT, Gremillion M (2025). *Pathways to instability: A synthetic
   framework to parse connections between water and conflict.* Environment and Security.
   [doi:10.1177/27538796251340790](https://doi.org/10.1177/27538796251340790)
+
+## History: monthly snapshots for validation
+
+The dashboard keeps no history: each refresh replaces the last. On the 1st of every
+month a GitHub Action ([`.github/workflows/snapshot.yml`](.github/workflows/snapshot.yml))
+fetches the live payload and runs [`tools/snapshot.py`](tools/snapshot.py), which commits:
+
+- `history/YYYY-MM-DD.json`: every country's tier, alert and susceptibility scores, stage
+  scores, each indicator's raw value, year and stress, the live alert inputs (GDACS events,
+  news nexus count, election boost), the SPEI disturbance state, and the observed outcome as
+  known that day; plus the scoring constants and source dates in force (~260 KB a month);
+- `history/ratings.csv`: one row per country per snapshot, rebuilt from all of them.
+
+The purpose is a fair test of the read-out. UCDP's outcome data arrive about two years late,
+so checking whether countries rated High went on to see more instability needs the ratings
+as they stood *at the time*, which cannot be reconstructed afterwards. Snapshots are never
+read back into the tool. Run one by hand with **Actions → monthly-snapshot → Run workflow**,
+or locally: `python3 tools/snapshot.py --url https://headwaters.onrender.com/api/hotspots`.
 
 ## Known limitations
 

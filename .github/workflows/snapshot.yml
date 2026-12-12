@@ -1,0 +1,45 @@
+name: monthly-snapshot
+
+# Keeps a dated record of what HEADWATERS said about every country, so the
+# ratings can later be checked against observed instability (stage 7, which
+# arrives about two years late). The live site keeps no history of its own, and
+# Render's disk is wiped on every restart, so the record lives here, in git.
+#
+# On the 1st of each month: fetch /api/hotspots from the live site, write
+# history/YYYY-MM-DD.json and rebuild history/ratings.csv, then commit.
+# "[skip render]" in the message stops the commit from redeploying the site.
+# Run it by hand from the Actions tab at any time (workflow_dispatch).
+
+on:
+  schedule:
+    - cron: "0 7 1 * *"     # 07:00 UTC on the 1st; GitHub may start it a little late
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: snapshot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Take the snapshot
+        run: python3 tools/snapshot.py --url "https://headwaters.onrender.com/api/hotspots" --out history
+
+      - name: Commit it
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add history
+          if git diff --cached --quiet; then
+            echo "Nothing new to commit."; exit 0
+          fi
+          git commit -m "Snapshot ratings $(date -u +%F) [skip render]"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

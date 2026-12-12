@@ -143,7 +143,7 @@ def _demonym_map(cache_dir, iso_lookup):
     return out
 
 
-def harvest(countries, cache_dir, anticipation_days=180, lookahead_days=300):
+def harvest(countries, cache_dir, anticipation_days=90, lookahead_days=300):
     today = datetime.date.today()
     iso_lookup = _country_iso_maps(countries)
     demo = _demonym_map(cache_dir, iso_lookup)
