@@ -1,14 +1,22 @@
 name: monthly-snapshot
 
-# Keeps a dated record of what HEADWATERS said about every country, so the
-# ratings can later be checked against observed instability (stage 7, which
-# arrives about two years late). The live site keeps no history of its own, and
-# Render's disk is wiped on every restart, so the record lives here, in git.
+# Two monthly jobs, in this order:
 #
-# On the 1st of each month: fetch /api/hotspots from the live site, write
-# history/YYYY-MM-DD.json and rebuild history/ratings.csv, then commit.
-# "[skip render]" in the message stops the commit from redeploying the site.
-# Run it by hand from the Actions tab at any time (workflow_dispatch).
+# 1. Snapshot. Keeps a dated record of what HEADWATERS said about every
+#    country, so the ratings can later be checked against observed instability.
+#    The live site keeps no history of its own, and Render's disk is wiped on
+#    every restart, so the record lives here, in git. Fetches /api/hotspots
+#    from the live site, writes history/YYYY-MM-DD.json and rebuilds
+#    history/ratings.csv. "[skip render]" stops this commit from redeploying.
+#
+# 2. UCDP monthly figures. Re-reads UCDP's open Candidate (preliminary,
+#    monthly) and Violent Political Protest files into
+#    seed_cache/ucdp_recent.json, the stage-7 outcome for the current year.
+#    Committed only when UCDP has released something new; that commit does
+#    redeploy, so the site picks it up. Taken AFTER the snapshot, so the
+#    snapshot records what the site showed, not what it is about to show.
+#
+# Run by hand from the Actions tab at any time (workflow_dispatch).
 
 on:
   schedule:
@@ -25,21 +33,37 @@ concurrency:
 jobs:
   snapshot:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
+      - name: Identify the committer
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Take the snapshot
         run: python3 tools/snapshot.py --url "https://headwaters.onrender.com/api/hotspots" --out history
 
-      - name: Commit it
+      - name: Commit the snapshot
         run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add history
           if git diff --cached --quiet; then
             echo "Nothing new to commit."; exit 0
           fi
           git commit -m "Snapshot ratings $(date -u +%F) [skip render]"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: Refresh UCDP monthly figures
+        continue-on-error: true    # a UCDP outage must not lose the snapshot
+        run: |
+          AFTER=$(python3 -c 'import json; print(json.load(open("seed_cache/ucdp_conflict.json"))["_meta"]["latest_year"])')
+          python3 tools/ucdp_recent.py --after-year "$AFTER" --out seed_cache/ucdp_recent.json
+          git add seed_cache/ucdp_recent.json
+          if git diff --cached --quiet; then
+            echo "No new UCDP data."; exit 0
+          fi
+          git commit -m "Refresh UCDP monthly figures $(date -u +%F)"
           git pull --rebase origin "${GITHUB_REF_NAME}"
           git push origin "HEAD:${GITHUB_REF_NAME}"

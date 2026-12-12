@@ -223,14 +223,22 @@ SOURCES = [
      "url": "https://www.gdacs.org", "api": "https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH",
      "license": "Open (GDACS / JRC, ReliefWeb terms)", "auth": "none (open)",
      "role": "Real-time water disturbances — drought (DR), flood (FL), tropical cyclone (TC) — with Green/Orange/Red alert levels."},
-    {"id": "ucdp", "name": "UCDP Georeferenced Event Dataset (GED v25.1)",
-     "url": "https://ucdp.uu.se/downloads/", "api": "https://ucdp.uu.se/downloads/ged/ged251-csv.zip",
-     "license": "Open data (Uppsala Conflict Data Program); cite Davies et al.", "auth": "none (static download)",
-     "role": "Recorded organised-violence events & fatalities (1989–2024) — recent conflict history (antecedent), observed-instability context, and named armed actors."},
-    {"id": "coups", "name": "Powell & Thyne Coup d'État Dataset",
-     "url": "http://www.jonathanmpowell.com/coup-detat-dataset.html",
-     "api": "http://www.uky.edu/~clthyn2/coup_data/powell_thyne_coups_final.txt",
-     "license": "Open; cite Powell & Thyne (2011)", "auth": "none (static file)",
+    {"id": "ucdp", "name": "UCDP Georeferenced Event Dataset (GED v26.1)",
+     "url": "https://ucdp.uu.se/downloads/", "api": "https://ucdp.uu.se/downloads/ged/ged261-csv.zip",
+     "license": "CC BY 4.0 (Uppsala Conflict Data Program); cite Davies et al.", "auth": "none (static download)",
+     "role": "Recorded organised-violence events & fatalities (1989–2025) — recent conflict history (antecedent), observed-instability context, and named armed actors."},
+    {"id": "ucdp_candidate", "name": "UCDP GED Candidate Events (preliminary, monthly)",
+     "url": "https://ucdp.uu.se/downloads/", "api": "candidate CSVs, summarised by tools/ucdp_recent.py into seed_cache/ucdp_recent.json",
+     "license": "CC BY 4.0; cite Hegre et al. (2020), Research & Politics 7(2)", "auth": "none (static download; only the API needs a token)",
+     "role": "Organised-violence deaths in the current year, about a month behind, for the stage-7 outcome. Preliminary: UCDP revises these before the annual release, and many events carry 'check' flags. Context only; never scored."},
+    {"id": "ucdp_vpp", "name": "UCDP Violent Political Protest dataset (v26.1)",
+     "url": "https://ucdp.uu.se/downloads/", "api": "VPP event CSV, summarised by tools/ucdp_recent.py",
+     "license": "CC BY 4.0", "auth": "none (static download)",
+     "role": "Deadly protest and riots, the unrest side of the stage-7 outcome that battle-death counts miss. Records only protest in which people were killed. Context only; never scored."},
+    {"id": "coups", "name": "Powell & Thyne Coup d'État Dataset (V2026.08.29)",
+     "url": "https://jonathanmpowell.com/coups/",
+     "api": "https://jonathanmpowell.com/wp-content/uploads/2026/08/pt_20260829.csv (also committed to seed_cache/)",
+     "license": "Open; cite Powell & Thyne (2011), J. Peace Research 48(2)", "auth": "none (static file)",
      "role": "Successful & attempted coups (1950–present) — the sharpest form of recent political instability (antecedent systemic condition)."},
     {"id": "regime", "name": "V-Dem Regimes of the World (via Our World in Data)",
      "url": "https://ourworldindata.org/grapher/political-regime",
@@ -506,9 +514,9 @@ def get_disturbances():
 # context figure (shown, never scored into susceptibility).
 # ---------------------------------------------------------------------------
 
-UCDP_GED_URL = "https://ucdp.uu.se/downloads/ged/ged251-csv.zip"
-UCDP_VERSION = "GED v25.1 (1989–2024)"
-UCDP_CSV = os.path.join(CACHE, "ged251.csv")
+UCDP_GED_URL = "https://ucdp.uu.se/downloads/ged/ged261-csv.zip"
+UCDP_VERSION = "GED v26.1 (1989–2025)"
+UCDP_CSV = os.path.join(CACHE, "ged261.csv")
 UCDP_JSON = os.path.join(CACHE, "ucdp_conflict.json")
 CONFLICT_WINDOW = 5            # years for the "recent history" indicator
 TTL_CONFLICT = 30 * 24 * 3600  # UCDP is annual; refresh monthly at most
@@ -517,7 +525,7 @@ TTL_CONFLICT = 30 * 24 * 3600  # UCDP is annual; refresh monthly at most
 # UCDP_API_TOKEN is set, get_conflict() pulls only the recent CONFLICT_WINDOW years
 # from here (a few MB of JSON) instead of the 239 MB CSV. Token goes in the
 # x-ucdp-access-token header; never hard-code it. 5,000 requests/day cap.
-UCDP_API_BASE = "https://ucdpapi.pcr.uu.se/api/gedevents/25.1"
+UCDP_API_BASE = "https://ucdpapi.pcr.uu.se/api/gedevents/26.1"
 UCDP_API_PAGESIZE = 5000      # ~22 pages for a 5-year window -> well under the cap
 
 # UCDP uses historical / parenthetical country names; map them to ISO3.
@@ -538,6 +546,17 @@ def _norm_country(s):
     s = re.sub(r"\(.*?\)", "", s).lower().strip()
     s = s.replace("&", "and").replace(".", "").replace(",", "").replace("'", "")
     return re.sub(r"\s+", " ", s).strip()
+
+
+def _ucdp_lookup(countries):
+    """UCDP country name -> ISO3 (or None). One lookup for GED, Candidate, VPP
+    and the coup file, so the sources never disagree about a country."""
+    full, split = _conflict_name_maps(countries)
+
+    def lookup(name):
+        nm = _norm_country(name or "")
+        return CONFLICT_OVERRIDES.get(nm) or full.get(nm) or split.get(nm)
+    return lookup
 
 
 def _conflict_name_maps(countries):
@@ -734,29 +753,34 @@ def get_conflict(countries):
 # Coups — Powell & Thyne Coup d'État Dataset (open, maintained, no key)
 # ---------------------------------------------------------------------------
 
-COUPS_URL = "http://www.uky.edu/~clthyn2/coup_data/powell_thyne_coups_final.txt"
-COUPS_SOURCE = "Powell & Thyne Coup d'État Dataset"
+# The dataset moved from uky.edu (now 404) to jonathanmpowell.com in 2026, and
+# each release is a dated CSV. The file is also committed to seed_cache/, so a
+# fresh deploy has it even if the site moves again; update both together.
+COUPS_URL = "https://jonathanmpowell.com/wp-content/uploads/2026/08/pt_20260829.csv"
+COUPS_PAGE = "https://jonathanmpowell.com/coups/"
+COUPS_SOURCE = "Powell & Thyne Coup d'État Dataset (V2026.08.29)"
 COUPS_WINDOW = 15  # coups are rarer than conflict events -> a longer memory
 
 
 def get_coups(countries):
     """ISO3 -> {value, year} weighted coup count over the recent window.
-    coup==2 successful (weight 2), coup==1 attempted (weight 1). Returns (data, meta)."""
+    coup==2 successful (weight 2), coup==1 attempted (weight 1). Returns (data, meta).
+
+    If the file cannot be read, returns NO data (the indicator is then missing),
+    never zeros: zero would score every country as coup-free."""
     data, meta = fetch_text(COUPS_URL, "powell_thyne_coups", TTL_CONFLICT)
-    full, split = _conflict_name_maps(countries)
+    lookup = _ucdp_lookup(countries)
 
-    def lookup(name):
-        nm = _norm_country(name)
-        return CONFLICT_OVERRIDES.get(nm) or full.get(nm) or split.get(nm)
-
-    out = {iso: {"value": 0, "successful": 0, "attempted": 0} for iso in countries}
     if not meta.get("ok") or not data:
-        return out, meta
+        return {}, meta
+    out = {iso: {"value": 0, "successful": 0, "attempted": 0} for iso in countries}
     import csv as _csv
-    rows = list(_csv.DictReader(data.splitlines(), delimiter="\t"))
+    lines = data.splitlines()
+    delim = "\t" if lines and "\t" in lines[0] else ","   # old releases were tab-separated
+    rows = list(_csv.DictReader(lines, delimiter=delim))
     years = [int(r["year"]) for r in rows if r.get("year", "").isdigit()]
     if not years:
-        return out, {**meta, "ok": False, "error": "no parsable rows"}
+        return {}, {**meta, "ok": False, "error": "no parsable rows"}
     max_year = max(years)
     since = max_year - COUPS_WINDOW + 1
     unmatched = 0
@@ -780,8 +804,11 @@ def get_coups(countries):
     window = f"{since}–{max_year}"
     for iso in out:
         out[iso]["year"] = window
+    latest = max(((int(r["year"]), int(r.get("month") or 0), int(r.get("day") or 0))
+                  for r in rows if r.get("year", "").isdigit()), default=None)
     meta = {**meta, "source": COUPS_SOURCE, "url": COUPS_URL, "ok": True,
-            "window": window, "latest_year": max_year, "unmatched_rows": unmatched}
+            "window": window, "latest_year": max_year, "unmatched_rows": unmatched,
+            "latest_event": "%04d-%02d-%02d" % latest if latest else None}
     return out, meta
 
 
@@ -1272,6 +1299,33 @@ def build_payload():
     spei_meta = spei.get("_meta", {})
     spei_data = spei.get("data", {})
 
+    # Recent observed instability (stage 7 context): UCDP Candidate events for
+    # the current year and Violent Political Protest, keyed by UCDP country
+    # name in the build-time file and mapped here with GED's own lookup.
+    recent = _seed_json("ucdp_recent.json") or {}
+    recent_meta = recent.get("_meta", {})
+    ulookup = _ucdp_lookup(countries)
+    cand_by_iso, vpp_by_iso = {}, {}
+    cmeta = recent_meta.get("candidate") or {}
+    # only years the annual GED in use does not cover yet; once a new annual
+    # release covers them, the candidate figures are dropped, not shown twice
+    cand_ok = (cmeta.get("after_year") is not None
+               and cmeta["after_year"] >= (conflict_meta.get("latest_year") or 0))
+    if cand_ok:
+        for name, v in (recent.get("candidate") or {}).items():
+            iso = ulookup(name)
+            if iso:
+                a = cand_by_iso.setdefault(iso, {"deaths": 0, "events": 0, "flagged": 0})
+                for k in a:
+                    a[k] += v.get(k, 0)
+    for name, v in (recent.get("vpp") or {}).items():
+        iso = ulookup(name)
+        if iso:
+            a = vpp_by_iso.setdefault(iso, {"latest_events": 0, "latest_deaths": 0,
+                                            "window_events": 0, "window_deaths": 0})
+            for k in a:
+                a[k] += v.get(k, 0)
+
     results = []
     for iso, meta in countries.items():
         # per-stage average of available normalised indicator stresses
@@ -1378,6 +1432,21 @@ def build_payload():
             "window_events": cf.get("recent_events"),
             "source": UCDP_VERSION, "source_url": UCDP_GED_URL,
         } if cf else None
+        if observed is not None:
+            # Current year so far (preliminary). Absent from the file = no events.
+            if cand_ok and cmeta.get("through"):
+                cur = cand_by_iso.get(iso, {"deaths": 0, "events": 0, "flagged": 0})
+                observed["current"] = {**cur, "from": cmeta.get("from"),
+                                       "through": cmeta.get("through"),
+                                       "source": "UCDP GED Candidate (preliminary)",
+                                       "source_url": "https://ucdp.uu.se/downloads/"}
+            vm = recent_meta.get("vpp") or {}
+            if vm.get("latest_year"):
+                observed["protest"] = {**vpp_by_iso.get(iso, {"latest_events": 0, "latest_deaths": 0,
+                                                              "window_events": 0, "window_deaths": 0}),
+                                       "latest_year": vm.get("latest_year"), "window": vm.get("window"),
+                                       "source": "UCDP Violent Political Protest v26.1",
+                                       "source_url": "https://ucdp.uu.se/downloads/"}
 
         # Actors (framework stage 6). Two complementary, clearly-labelled streams:
         #   - UCDP roster: the named ARMED actors recorded in lethal events (hard,
@@ -1452,6 +1521,7 @@ def build_payload():
                                                     "baseline", "severe_threshold",
                                                     "windows", "default_window",
                                                     "citation", "generated_at")} if spei_meta else None,
+            "ucdp_recent": recent_meta or None,
         },
         "disturbances": disturbances,
         "countries": results,

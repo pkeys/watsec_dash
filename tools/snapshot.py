@@ -43,7 +43,8 @@ CSV_COLS = ["date", "iso3", "name", "region", "income", "tier", "alert_score",
             "news_nexus", "news_water", "election_days", "election_boost", "spei_month",
             "spei3", "spei3_dry", "spei3_wet", "spei6", "spei6_dry", "spei6_wet",
             "spei9", "spei9_dry", "spei9_wet", "spei12", "spei12_dry", "spei12_wet",
-            "obs_year", "obs_deaths", "obs_events"]
+            "obs_year", "obs_deaths", "obs_events", "obs_cur_through", "obs_cur_deaths",
+            "obs_cur_events", "vpp_year", "vpp_events", "vpp_deaths"]
 
 
 def fetch(url, tries=6, wait=30):
@@ -89,8 +90,16 @@ def compact_country(c):
         "disturbance_state": {"month": ds.get("month"), "baseline": ds.get("baseline"),
                               "w": {w: {k: r.get(k) for k in ("mean", "dry", "wet")}
                                     for w, r in (ds.get("w") or {}).items()}} if ds else None,
-        "observed": {k: ob.get(k) for k in ("latest_year", "latest_deaths", "latest_events",
-                                            "window", "window_deaths")} if ob else None,
+        "observed": {**{k: ob.get(k) for k in ("latest_year", "latest_deaths", "latest_events",
+                                               "window", "window_deaths")},
+                     # current year so far (UCDP Candidate, preliminary) and deadly protest (VPP)
+                     "current": {k: (ob.get("current") or {}).get(k)
+                                 for k in ("from", "through", "deaths", "events", "flagged")}
+                                if ob.get("current") else None,
+                     "protest": {k: (ob.get("protest") or {}).get(k)
+                                 for k in ("latest_year", "latest_events", "latest_deaths",
+                                           "window", "window_events")}
+                                if ob.get("protest") else None} if ob else None,
     }
 
 
@@ -100,7 +109,9 @@ def provenance_summary(p):
     return {
         "gdacs": pick(p.get("disturbances"), "fetched_at", "ok"),
         "ucdp": pick(p.get("conflict"), "source", "window", "latest_year", "via"),
-        "coups": pick(p.get("coups"), "window", "stale"),
+        "ucdp_recent": {"candidate_through": ((p.get("ucdp_recent") or {}).get("candidate") or {}).get("through"),
+                        "vpp_latest_year": ((p.get("ucdp_recent") or {}).get("vpp") or {}).get("latest_year")},
+        "coups": pick(p.get("coups"), "source", "window", "latest_event", "ok", "stale"),
         "news": pick(p.get("news"), "window_days", "window_depth_days", "window_articles",
                      "feeds_ok", "feeds_total"),
         "elections": pick(p.get("elections"), "source", "anticipation_window_days",
@@ -151,7 +162,10 @@ def csv_row(date, c):
             len(c.get("gdacs") or []), (c.get("news") or {}).get("nexus"),
             (c.get("news") or {}).get("water"), el.get("days_until"),
             c.get("election_boost"), ds.get("month"), *spei,
-            ob.get("latest_year"), ob.get("latest_deaths"), ob.get("latest_events")]
+            ob.get("latest_year"), ob.get("latest_deaths"), ob.get("latest_events"),
+            (ob.get("current") or {}).get("through"), (ob.get("current") or {}).get("deaths"),
+            (ob.get("current") or {}).get("events"), (ob.get("protest") or {}).get("latest_year"),
+            (ob.get("protest") or {}).get("latest_events"), (ob.get("protest") or {}).get("latest_deaths")]
 
 
 def rebuild_csv(out_dir):

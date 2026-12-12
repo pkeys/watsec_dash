@@ -1160,7 +1160,7 @@ function stageSparkline(c){
     const h = v==null ? 0 : v;
     const lab = label.replace(/^\d+\.\s/,'');
     const ob = k==='instability' ? c.observed_instability : null;
-    const tip = ob ? `${lab}: observed outcome, not scored: ${(ob.latest_deaths||0).toLocaleString()} deaths in ${ob.latest_year} (last recorded year)`
+    const tip = ob ? `${lab}: observed outcome, not scored: ${outcomeLine(ob)}`
       : `${lab}: ${v==null?'no data':fmt(v)}${st?' (disturbance state: % of land severely dry or wet; not in the score)':''}`;
     return `<div class="spark${st?' spark-state':''}${ob?' spark-outcome':''}" title="${tip}">
       <div class="spark-bar"><i style="height:${h}%;background:${tint}"></i></div>
@@ -1289,12 +1289,30 @@ function openCountry(iso3){
     if(key==='instability'){
       const ob = c.observed_instability;
       if(ob){
-        html += `<div class="ind"><div class="ibar"><b style="color:var(--dim)">obs.</b></div><div class="imeta">
-          <div class="ilabel">Observed instability · last recorded year ${ob.latest_year} <span class="tag">outcome · not in score</span></div>
-          <div class="ival">${(ob.latest_deaths||0).toLocaleString()} deaths in ${ob.latest_events||0} organised-violence events (${ob.latest_year}); ${(ob.window_deaths||0).toLocaleString()} deaths over ${ob.window}.</div>
-          <div class="irat">The end of the pathway, shown to check the read-out against what happened. It is never an input: scoring the outcome would let the tool partly predict itself. It also describes the past. UCDP's annual release runs about two years behind, so these figures end in ${ob.latest_year}, while stage 2 shows conditions now. Read the two as before and now, not as cause and effect.</div>
+        const cur = ob.current, pr = ob.protest, n = v => (v||0).toLocaleString();
+        const pl = (v, w) => `${n(v)} ${w}${(v||0)===1?'':'s'}`;
+        if(cur){
+          html += `<div class="ind"><div class="ibar"><b style="color:var(--dim)">${cur.through.slice(0,4)}</b></div><div class="imeta">
+            <div class="ilabel">Organised violence this year · ${monthLabel(cur.from)} to ${monthLabel(cur.through)} <span class="tag">preliminary</span> <span class="tag">outcome · not in score</span></div>
+            <div class="ival">${pl(cur.deaths,'death')} in ${pl(cur.events,'event')}${cur.flagged?`; ${pl(cur.flagged,'event')} flagged by UCDP for checking`:''}.</div>
+            <div class="irat">UCDP's monthly Candidate events, released about a month behind. They are revised before the annual release, so read them as provisional.</div>
+            <div class="src">source: <a href="${cur.source_url}" target="_blank" rel="noopener">${cur.source} ↗</a></div>
+          </div></div>`;
+        }
+        html += `<div class="ind"><div class="ibar"><b style="color:var(--dim)">${ob.latest_year}</b></div><div class="imeta">
+          <div class="ilabel">Organised violence, last full year · ${ob.latest_year} <span class="tag">outcome · not in score</span></div>
+          <div class="ival">${pl(ob.latest_deaths,'death')} in ${pl(ob.latest_events,'event')} (${ob.latest_year}); ${pl(ob.window_deaths,'death')} over ${ob.window}.</div>
           <div class="src">source: <a href="${ob.source_url}" target="_blank" rel="noopener">${ob.source} ↗</a></div>
         </div></div>`;
+        if(pr){
+          html += `<div class="ind"><div class="ibar"><b style="color:var(--dim)">${pr.latest_year}</b></div><div class="imeta">
+            <div class="ilabel">Deadly protest and riots · ${pr.latest_year} <span class="tag">outcome · not in score</span></div>
+            <div class="ival">${pr.latest_events?`${pl(pr.latest_events,'event')}, ${pl(pr.latest_deaths,'death')} (${pr.latest_year})`:`None recorded in ${pr.latest_year}`}; ${pl(pr.window_events,'event')} over ${pr.window}.</div>
+            <div class="irat">Unrest that battle-death counts miss. UCDP records only protest in which people were killed, so non-violent mobilisation does not appear here.</div>
+            <div class="src">source: <a href="${pr.source_url}" target="_blank" rel="noopener">${pr.source} ↗</a></div>
+          </div></div>`;
+        }
+        html += `<p class="muted small" style="margin:6px 0 0">The end of the pathway, shown to check the read-out against what happened. It is never an input: scoring the outcome would let the tool partly predict itself. With the monthly figures it now overlaps in time with stage 2, but co-occurrence is not evidence that a disturbance caused the violence.</p>`;
       }
     }
     if(key==='actors'){ html += actorsBlock(c); }
@@ -1328,8 +1346,19 @@ function distHeaderBoost(c){
    context. It is the pathway's END, never an input: scoring it would let the
    tool partly predict its own outcome. */
 function outcomeHeader(ob, tint){
-  const d = ob.latest_deaths||0;
-  return `<span class="stage-score" style="color:${d?tint:'var(--muted)'}"><span class="tag" style="margin-right:6px;font-weight:500">outcome · not in score</span>${d.toLocaleString()} death${d===1?'':'s'} · last recorded ${ob.latest_year}</span>`;
+  const cur = ob.current, d = cur ? (cur.deaths||0) : (ob.latest_deaths||0);
+  const when = cur ? `${cur.through.slice(0,4)} so far` : `${ob.latest_year}`;
+  return `<span class="stage-score" style="color:${d?tint:'var(--muted)'}"><span class="tag" style="margin-right:6px;font-weight:500">outcome · not in score</span>${d.toLocaleString()} death${d===1?'':'s'} · ${when}</span>`;
+}
+/* one-line summary of the stage-7 outcome, for tooltips */
+function outcomeLine(ob){
+  const n = v => (v||0).toLocaleString();
+  const parts = [];
+  const pl = (v, w) => `${n(v)} ${w}${(v||0)===1?'':'s'}`;
+  if(ob.current) parts.push(`${pl(ob.current.deaths,'death')} ${monthLabel(ob.current.from)}–${monthLabel(ob.current.through)} (preliminary)`);
+  parts.push(`${n(ob.latest_deaths)} in ${ob.latest_year}`);
+  if(ob.protest && ob.protest.latest_events) parts.push(`${pl(ob.protest.latest_events,'deadly protest event')} in ${ob.protest.latest_year}`);
+  return parts.join('; ');
 }
 
 /* ---------- stage 2: observed water-balance anomaly (SPEI) ---------- */
@@ -1546,7 +1575,7 @@ function buildMethod(){
     Matches are counted over a <b>${(DATA.provenance&&DATA.provenance.news&&DATA.provenance.news.window_days)||14}-day window anchored to publication date</b>
     (a single snapshot is too sparse), each kept with its headline, source and link.</p>
     <p>This is the deliberate complement to UCDP: <b>UCDP is the deep, authoritative, lagged record</b>
-    (to 2024); the <b>news signal is the live skim</b> that can flag a water-linked tension <i>before</i> it
+    (annual, with preliminary monthly updates); the <b>news signal is the live skim</b> that can flag a water-linked tension <i>before</i> it
     becomes a recorded fatality. Because news is media-biased and noisy, it is <b>not</b> folded into the
     structural susceptibility score. Instead it gives a small, capped nudge to the live <b>alert</b> — tied
     to the nexus count (max +8, below a physical disturbance) — and flags a country as
@@ -1566,20 +1595,24 @@ function buildMethod(){
     not part of the structural susceptibility score.${(DATA.provenance&&DATA.provenance.elections&&DATA.provenance.elections.primary)?' <span class="muted">(Currently serving the Wikipedia fallback — WDQS was unavailable.)</span>':''}</p>
 
     <h3>5 · Observed instability (context only)</h3>
-    <p>UCDP latest-year fatalities and event counts are shown in each country's drill-down under the
-    <b>Instability outcome</b> category, to let you check the susceptibility read-out against what has
-    actually occurred. This figure is <b>not</b> fed into the susceptibility score — using the outcome to
+    <p>Each country's drill-down shows three UCDP measures under the <b>Instability outcome</b> category,
+    to let you check the susceptibility read-out against what has actually occurred: organised-violence
+    deaths <b>this year so far</b> (the monthly Candidate events, about a month behind and
+    <i>preliminary</i>: UCDP revises them before the annual release); the same for the <b>last full
+    year</b> (the annual GED); and <b>deadly protest and riots</b> (the Violent Political Protest dataset),
+    the unrest that battle-death counts miss. Protest that kills no one appears in none of them; the
+    open sources that cover it either have no download or forbid display in a dashboard like this one. This figure is <b>not</b> fed into the susceptibility score — using the outcome to
     build the score would turn a descriptive frame into a self-fulfilling predictor, which the framework's
     authors caution against.</p>
-    <p><b>Kept for checking.</b> Because the outcome arrives about two years late, the tool saves
+    <p><b>Kept for checking.</b> Because the vetted annual record arrives a year or more late, the tool saves
     what it said about every country on the 1st of each month (tier, scores, indicators and live
     inputs) to a public archive in its repository. In time this allows a fair test: did countries
     rated High go on to see more instability than those rated Watch? The archive is never read
     back into the ratings.</p>
     <p><b>Stages 2 and 7 are both outside the score, for opposite reasons.</b> Stage 2 is the trigger: it
     is current (GDACS live, SPEI within months), and its GDACS events raise the alert while SPEI is shown
-    only. Stage 7 is the outcome: it is the past (UCDP's annual release runs about two years behind) and
-    feeds nothing. Seen side by side they are <i>before</i> and <i>now</i>, not cause and effect.</p>
+    only. Stage 7 is the outcome and feeds nothing. With UCDP's monthly figures the two now overlap in
+    time, but their co-occurrence is not evidence that a disturbance caused the violence.</p>
 
     <h3>6 · Actors (descriptive, not scored)</h3>
     <p>The <b>Actors</b> category is populated from two complementary streams. UCDP names the

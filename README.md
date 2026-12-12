@@ -118,7 +118,7 @@ so you can isolate streams or stress-test how much any one drives the result.
 | 4 | Secondary impacts | WB: undernourishment, GDP/capita, safe-water access |
 | 5 | Antecedent social conditions | WB: Gini inequality, internet penetration |
 | 6 | Actors | **UCDP** armed-actor roster (side_a/side_b, classified) + **news** named groups; non-violent actors = analyst scaffold. Descriptive, not scored |
-| 7 | Instability outcome | **UCDP** observed fatalities — shown as context, *not* scored (using the outcome as input would make the tool predictive) |
+| 7 | Instability outcome | **UCDP** organised-violence deaths this year (Candidate, preliminary) and last full year (GED), plus deadly protest (VPP) — shown as context, *not* scored (using the outcome as input would make the tool predictive) |
 
 The **recent conflict fatalities** indicator (UCDP Georeferenced Event Dataset, last 5
 years, log-scaled) fills what was previously the largest gap — the framework's
@@ -143,11 +143,17 @@ Remaining categories without a suitable open, global quantitative dataset are ma
 - **World Bank Open Data** — https://data.worldbank.org — CC BY 4.0, no key.
 - **GDACS** (Global Disaster Alert and Coordination System) — https://www.gdacs.org —
   JRC, no key.
-- **UCDP Georeferenced Event Dataset (GED v25.1)** — https://ucdp.uu.se/downloads/ —
-  Uppsala Conflict Data Program; open static download, no token. ~30 MB zip fetched and
-  cached once on first run; per-country recent fatalities recomputed from it.
-- **Powell & Thyne Coup d'État Dataset** — http://www.jonathanmpowell.com/coup-detat-dataset.html —
-  open static file, no key; successful & attempted coups 1950–present (actively maintained).
+- **UCDP Georeferenced Event Dataset (GED v26.1, 1989–2025)** — https://ucdp.uu.se/downloads/ —
+  Uppsala Conflict Data Program, CC BY 4.0; open static download, no token. ~40 MB zip fetched and
+  cached once on first run; per-country recent fatalities recomputed from it. The cloud deploy
+  serves the committed summary in `seed_cache/ucdp_conflict.json` instead.
+- **UCDP GED Candidate events** (monthly, preliminary) and **UCDP Violent Political Protest**
+  (v26.1) — same page, CC BY 4.0, no token (only UCDP's API is gated). Summarised by
+  `tools/ucdp_recent.py` into `seed_cache/ucdp_recent.json` for the stage-7 outcome; refreshed
+  by the monthly GitHub Action. Context only, never scored.
+- **Powell & Thyne Coup d'État Dataset** (V2026.08.29) — https://jonathanmpowell.com/coups/ —
+  open static file, no key; successful & attempted coups 1950–present. Moved from uky.edu in
+  2026; the current file is also committed to `seed_cache/` so a deploy never runs without it.
 - **V-Dem Regimes of the World** (via Our World in Data) — https://ourworldindata.org/grapher/political-regime —
   CC BY; regime type 0–3, ISO3-keyed, mapped to instability stress as an inverted-U.
 - **Election calendar** — **Wikidata SPARQL** (primary; https://query.wikidata.org/, CC0) with a
@@ -193,8 +199,9 @@ or locally: `python3 tools/snapshot.py --url https://headwaters.onrender.com/api
 - Country-resolution only (the framework also operates subnationally; not yet resolved here).
 - The composite is an equal-weighted index, not a calibrated risk model.
 - UCDP records *organised-violence* fatalities; it does not capture every form of political
-  instability (e.g. non-violent unrest, repression short of killing). Latest annual release
-  runs to 2024.
+  instability (e.g. non-violent unrest, repression short of killing). The annual release runs
+  to 2025; preliminary monthly Candidate events cover the current year, and the Violent
+  Political Protest dataset adds deadly protest. Protest that kills no one is not covered.
 - The **Actors** category's armed actors are now populated from UCDP (named sides of
   recorded violence) plus a light news layer; only the *non-violent* mobilisers (activists,
   dissidents, leaders, conflict entrepreneurs) remain an analyst-populated scaffold.

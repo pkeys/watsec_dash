@@ -70,6 +70,9 @@ served from the committed seed and never fetched on a web request (see below).
 > [`tools/snapshot.py`](tools/snapshot.py) and commits them with `[skip render]` in the
 > message, so the commit does not redeploy the site. The workflow grants itself
 > `contents: write`, so the repository's default read-only token setting needs no change.
+> The same job then refreshes the stage-7 monthly figures (UCDP Candidate events and Violent
+> Political Protest) with [`tools/ucdp_recent.py`](tools/ucdp_recent.py); that commit is made
+> only when UCDP has released new data, and it does redeploy the site.
 
 ## Refreshing the seeded conflict data (with the UCDP API token)
 
@@ -80,7 +83,12 @@ a token from the API maintainer). The server already supports it: when the
 instead of the 239 MB CSV, and writes the same small `ucdp_conflict.json`.
 
 Because UCDP GED is annual, you only need to refresh the seed when a new release
-lands. To do it (≈5 min):
+lands. **The token is optional.** Without one, point `UCDP_GED_URL`, `UCDP_VERSION` and
+`UCDP_CSV` in the server at the new release, delete `cache/ucdp_conflict.json`, and start
+the server once locally: it downloads the open CSV (~40 MB zipped) and rebuilds the
+summary. GED v26.1 was seeded this way in December 2026. Then run
+`python3 tools/ucdp_recent.py --after-year <new GED's last year> --out seed_cache/ucdp_recent.json`
+so the preliminary monthly figures start after the new annual release. With a token (≈5 min):
 
 ```bash
 # fetch the recent years via the API and rebuild the summary into ./cache
@@ -92,7 +100,8 @@ cp cache/ucdp_conflict.json \
    cache/owid_political_regime.txt \
    cache/world-110m.json \
    cache/ne_50m_rivers.json \
-   cache/wb_countries.json seed_cache/
+   cache/wb_countries.json \
+   cache/powell_thyne_coups.txt seed_cache/
 git add seed_cache && git commit -m "Refresh seeded data" && git push
 ```
 
